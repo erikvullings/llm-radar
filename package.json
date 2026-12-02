@@ -1,0 +1,21 @@
+{
+  "name": "llm-radar",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "update:data": "python3 scripts/update_catalog.py"
+  },
+  "dependencies": {
+    "mithril": "^2.3.6",
+    "mithril-materialized": "*"
+  },
+  "devDependencies": {
+    "@types/mithril": "^2.2.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}
