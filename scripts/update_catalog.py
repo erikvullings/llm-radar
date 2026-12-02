@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Public metadata only. Never reads hardware profiles."""
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import time
+import urllib.parse
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+OUT = ROOT / 'public/data/catalog.json'
+API = 'https://huggingface.co/api/models'
+NOW = dt.datetime.now(dt.timezone.utc)
+MAX_MODELS = int(os.getenv('MAX_MODELS', '160'))
+DAYS = int(os.getenv('DISCOVERY_DAYS', '90'))
+
+def fetch(url):
+    headers = {'User-Agent':'llm-radar/0.2', 'Accept':'application/json'}
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=25) as r:
+                return json.load(r)
+        except Exception:
+            if attempt == 2: raise
+            time.sleep(2 ** attempt)
+
+def query(sort, task):
+    return fetch(API+'?'+urllib.parse.urlencode({'pipeline_tag':task,'sort':sort,'direction':-1,'limit':250,'full':'true'}))
+
+def variants(info):
+    repo=info['id']
+    url='https://huggingface.co/'+repo
+    siblings=info.get('siblings') or []
+    gguf=[s for s in siblings if s.get('rfilename','').lower().endswith('.gguf')]
+    tensors=[s for s in siblings if s.get('rfilename','').lower().endswith('.safetensors')]
+    result=[]
+    groups={}
+    for s in gguf:
+        name=s['rfilename']
+        if 'mmproj' in name.lower(): continue
+        match=re.match(r'(.+)-([0-9]{5})-of-([0-9]{5})\.gguf$',name)
+        key=match[1]+'.gguf' if match else name
+        groups.setdefault(key,[]).append((s,match))
+    for name,parts in groups.items():
+        expected=int(parts[0][1][3]) if parts[0][1] else 1
+        if len(parts)!=expected or not all(p[0].get('size') for p in parts): continue
+        result.append({'id':name,'format':'GGUF','size_gb':round(sum(p[0]['size'] for p in parts)/1e9,3),'url':url,'runtime':['llama.cpp']})
+    if tensors and all(s.get('size') for s in tensors):
+        low=repo.lower()+' '+' '.join(info.get('tags') or []).lower()
+        fmt=next((f for f in ['NVFP4','MXFP4','FP8','AWQ','GPTQ','MLX'] if f.lower() in low),'Safetensors')
+        result.append({'id':repo,'format':fmt,'size_gb':round(sum(s['size'] for s in tensors)/1e9,3),'url':url,'runtime':['mlx'] if fmt=='MLX' else ['vllm','sglang','transformers']})
+    return result
+
+def normalize(info):
+    repo=info['id']
+    name=repo.split('/')[-1]
+    tags=info.get('tags') or []
+    low=(repo+' '+' '.join(tags)).lower()
+    cats=['general']
+    for label, tokens in [('coding',['coder','code']),('reasoning',['reasoning','thinking']),('vision',['vision','image-text-to-text']),('embedding',['feature-extraction','embedding'])]:
+        if any(t in low for t in tokens): cats.append(label)
+    family=re.sub(r'(?i)[-_](?:gguf|mlx|nvfp4|mxfp4|fp8|awq|gptq|int4|int8)(?:[-_].*)?$','',name).lower()
+    total=(info.get('safetensors') or {}).get('total')
+    card=info.get('cardData') or {}
+    license_name=card.get('license') or next((t.split(':',1)[1] for t in tags if t.startswith('license:')),'unknown')
+    return {'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'categories':cats,'benchmarks':{},'variants':variants(info),'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
+
+def main():
+    warnings=[]
+    found={}
+    successes=0
+    for task in ('text-generation','image-text-to-text','feature-extraction'):
+        for sort in ('createdAt','trendingScore'):
+            try:
+                for x in query(sort,task):
+                    if x.get('id'): found[x['id']]=x
+                successes+=1
+            except Exception as e: warnings.append(f'{task}/{sort}: {type(e).__name__}')
+    if not successes: raise RuntimeError('Discovery failed; preserving existing catalog')
+    cutoff=NOW-dt.timedelta(days=DAYS)
+    selected=[]
+    for x in found.values():
+        try:
+            date=dt.datetime.fromisoformat((x.get('createdAt') or x.get('lastModified')).replace('Z','+00:00'))
+            if date>=cutoff: selected.append(x)
+        except (ValueError,AttributeError,TypeError): continue
+    selected.sort(key=lambda x:(x.get('trendingScore') or 0,x.get('likes') or 0),reverse=True)
+    records=[]
+    for x in selected[:MAX_MODELS]:
+        try:
+            detail=fetch(API+'/'+urllib.parse.quote(x['id'],safe='/')+'?blobs=true')
+            records.append(normalize({**x,**detail}))
+        except Exception as e:
+            warnings.append(f"Detail unavailable: {x['id']} ({type(e).__name__})")
+            records.append(normalize(x))
+    if not records: raise RuntimeError('Empty catalog; preserving previous data')
+    OUT.parent.mkdir(parents=True,exist_ok=True)
+    tmp=OUT.with_suffix('.tmp')
+    tmp.write_text(json.dumps({'schema_version':1,'generated_at':NOW.isoformat(),'models':records,'warnings':warnings[:30]},indent=2)+'\n')
+    tmp.replace(OUT)
+    print(f'Wrote {len(records)} models')
+
+if __name__=='__main__': main()
