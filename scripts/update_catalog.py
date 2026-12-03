@@ -29,6 +29,15 @@ def fetch(url):
 def query(sort, task):
     return fetch(API+'?'+urllib.parse.urlencode({'pipeline_tag':task,'sort':sort,'direction':-1,'limit':250,'full':'true'}))
 
+def tensor_estimate(info):
+    counts=(info.get('safetensors') or {}).get('parameters') or {}
+    widths={'F64':8,'F32':4,'F16':2,'BF16':2,'F8_E4M3':1,'F8_E5M2':1,'I8':1,'U8':1,'I16':2,'U16':2,'I32':4,'U32':4,'I64':8,'U64':8,'BOOL':1}
+    if not counts or any(k not in widths or not isinstance(v,(int,float)) or v<0 for k,v in counts.items()): return None
+    return round(sum(widths[k]*v for k,v in counts.items())/1e9,3)
+
+def file_size(s):
+    return s.get('size') or (s.get('lfs') or {}).get('size')
+
 def variants(info):
     repo=info['id']
     url='https://huggingface.co/'+repo
@@ -45,12 +54,15 @@ def variants(info):
         groups.setdefault(key,[]).append((s,match))
     for name,parts in groups.items():
         expected=int(parts[0][1][3]) if parts[0][1] else 1
-        if len(parts)!=expected or not all(p[0].get('size') for p in parts): continue
-        result.append({'id':name,'format':'GGUF','size_gb':round(sum(p[0]['size'] for p in parts)/1e9,3),'url':url,'runtime':['llama.cpp']})
-    if tensors and all(s.get('size') for s in tensors):
+        if len(parts)!=expected: continue
+        size=round(sum(file_size(p[0]) for p in parts)/1e9,3) if all(file_size(p[0]) for p in parts) else None
+        result.append({'id':name,'format':'GGUF','size_gb':size,'size_source':'file_bytes' if size is not None else 'unknown','url':url,'runtime':['llama.cpp']})
+    if tensors or (info.get('safetensors') or {}).get('parameters'):
+        measured=bool(tensors) and all(file_size(s) for s in tensors)
+        size=round(sum(file_size(s) for s in tensors)/1e9,3) if measured else tensor_estimate(info)
         low=repo.lower()+' '+' '.join(info.get('tags') or []).lower()
         fmt=next((f for f in ['NVFP4','MXFP4','FP8','AWQ','GPTQ','MLX'] if f.lower() in low),'Safetensors')
-        result.append({'id':repo,'format':fmt,'size_gb':round(sum(s['size'] for s in tensors)/1e9,3),'url':url,'runtime':['mlx'] if fmt=='MLX' else ['vllm','sglang','transformers']})
+        result.append({'id':repo,'format':fmt,'size_gb':size,'size_source':'file_bytes' if measured else 'dtype_estimate' if size is not None else 'unknown','url':url,'runtime':['mlx'] if fmt=='MLX' else ['vllm','sglang','transformers']})
     return result
 
 def upstream(info):
@@ -123,6 +135,14 @@ def main():
         except Exception as e:
             warnings.append(f"Detail unavailable: {x['id']} ({type(e).__name__})")
             records.append(normalize(x))
+    # Resolve explicitly declared parents even if they missed the discovery window.
+    known={r['id'] for r in records}
+    missing=sorted({r['quantized_from'] for r in records if r.get('quantized_from') and r['quantized_from'] not in known})
+    for parent in missing[:40]:
+        try:
+            detail=fetch(API+'/'+urllib.parse.quote(parent,safe='/')+'?blobs=true')
+            records.append(normalize(detail))
+        except Exception as e: warnings.append(f'Parent unavailable: {parent} ({type(e).__name__})')
     records=group_models(records)
     if not records: raise RuntimeError('Empty catalog; preserving previous data')
     OUT.parent.mkdir(parents=True,exist_ok=True)
