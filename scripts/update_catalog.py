@@ -53,6 +53,34 @@ def variants(info):
         result.append({'id':repo,'format':fmt,'size_gb':round(sum(s['size'] for s in tensors)/1e9,3),'url':url,'runtime':['mlx'] if fmt=='MLX' else ['vllm','sglang','transformers']})
     return result
 
+def upstream(info):
+    """Only explicit quantization ancestry; fine-tunes remain separate."""
+    tags=info.get('tags') or []
+    explicit={t.split(':',2)[2] for t in tags if t.startswith('base_model:quantized:') and t.count(':')>=2}
+    if len(explicit)==1: return next(iter(explicit))
+    if explicit: return None
+    card=info.get('cardData') or {}
+    relation=card.get('base_model_relation')
+    if relation!='quantized': return None
+    base=card.get('base_model')
+    if isinstance(base,list) and len(base)==1: base=base[0]
+    return base if isinstance(base,str) and re.fullmatch(r'[^/\s]+/[^/\s]+',base) else None
+
+def group_models(records):
+    by_id={r['id']:r for r in records}
+    result=[]
+    for r in records:
+        parent=by_id.get(r.get('quantized_from'))
+        if parent is not None and parent is not r and not parent.get('quantized_from'):
+            parent['variants'].extend(r['variants'])
+            parent.setdefault('related_repositories',[]).append(r['id'])
+        else:
+            result.append(r)
+    for r in result:
+        r['family']=r['id']
+        r['variants']=list({(v['source_repo'],v['id']):v for v in r['variants']}.values())
+    return result
+
 def normalize(info):
     repo=info['id']
     name=repo.split('/')[-1]
@@ -65,7 +93,7 @@ def normalize(info):
     total=(info.get('safetensors') or {}).get('total')
     card=info.get('cardData') or {}
     license_name=card.get('license') or next((t.split(':',1)[1] for t in tags if t.startswith('license:')),'unknown')
-    return {'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'categories':cats,'benchmarks':{},'variants':variants(info),'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
+    return {'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'categories':cats,'benchmarks':{},'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
 
 def main():
     warnings=[]
@@ -95,6 +123,7 @@ def main():
         except Exception as e:
             warnings.append(f"Detail unavailable: {x['id']} ({type(e).__name__})")
             records.append(normalize(x))
+    records=group_models(records)
     if not records: raise RuntimeError('Empty catalog; preserving previous data')
     OUT.parent.mkdir(parents=True,exist_ok=True)
     tmp=OUT.with_suffix('.tmp')
