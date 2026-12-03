@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Test collector
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Check catalog
         id: catalog
         run: |
