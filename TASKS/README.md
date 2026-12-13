@@ -18,4 +18,9 @@ When integrating, verify that type and license filters apply to individual model
 Additional requested features; independent planning tasks following the original four.
 
 - [x] 0005 [Persist and share app preferences](0005-persist-and-share-preferences.md)
-- [ ] 0006 [Show hardware-aware model speed KPI](0006-hardware-aware-speed-kpi.md)
+- [x] 0006 [Show hardware-aware model speed KPI](0006-hardware-aware-speed-kpi.md)
+
+## Model discovery follow-ups
+
+- [x] 0007 [Fix import layout and collapse preferences](0007-fix-import-layout-and-collapse-preferences.md)
+- [x] 0008 [Explain models and filter languages/modalities](0008-model-overviews-languages-and-modalities.md)

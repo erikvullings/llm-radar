@@ -5,8 +5,17 @@ on:
   schedule:
     - cron: '23 4 * * *'
   workflow_dispatch:
+    inputs:
+      max_models:
+        description: Maximum discovered repositories
+        default: '1000'
+      max_parents:
+        description: Additional ancestry repository budget
+        default: '200'
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  MAX_MODELS: ${{ inputs.max_models || '1000' }}
+  MAX_PARENTS: ${{ inputs.max_parents || '200' }}
 permissions:
   contents: write
   pages: write
@@ -17,7 +26,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}

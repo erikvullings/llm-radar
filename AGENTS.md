@@ -5,10 +5,10 @@
 LLM Radar is a static Mithril + TypeScript dashboard built with Vite, with no backend.
 
 - `src/main.ts`: UI, filtering, ranking, and catalog loading.
-- `src/profiles.ts`: hardware profile validation and localStorage persistence.
+- `src/profiles.ts`, `src/preferences.ts`: profile/settings validation and localStorage persistence.
 - `src/style.css`: application styles.
 - `scripts/update_catalog.py`: public Hugging Face metadata collector.
-- `scripts/test_catalog.py`: collector regression tests.
+- `scripts/test_*.py`, `scripts/test_*.mjs`: collector, artifact, and frontend regression tests.
 - `public/data/catalog.json`: generated catalog served as a static asset.
 - `.github/workflows/pages.yml`: testing, catalog refresh, and GitHub Pages deployment.
 

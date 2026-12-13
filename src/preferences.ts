@@ -7,12 +7,12 @@ export interface Preferences {
  groupFamilies:boolean;groupTypes:boolean;benchmarkKey:string;licenseMode:string;
  excludePaid:boolean;knownLicensesOnly:boolean;selectedTypes:string[];selectedCapabilities:string[];
  weights:{quality:number;fit:number;interest:number;recency:number};
- speedMode:'conservative'|'optimistic';
+ speedMode:'estimates'|'measured-only';variantChoices:Record<string,string>;selectedLanguages:string[];selectedModalities:string[];modalityMatch:string;
 }
 export interface PreferenceFile {version:1;preferences:Preferences;profiles?:Profile[]}
 export const defaults=():Preferences=>({version:1,activeProfile:'',search:'',days:30,sort:'score',fitOnly:false,
  groupFamilies:true,groupTypes:false,benchmarkKey:'',licenseMode:'all',excludePaid:false,knownLicensesOnly:false,
- selectedTypes:[],selectedCapabilities:[],weights:{quality:40,fit:30,interest:15,recency:15},speedMode:'conservative'});
+ selectedTypes:[],selectedCapabilities:[],weights:{quality:40,fit:30,interest:15,recency:15},speedMode:'estimates',variantChoices:{},selectedLanguages:[],selectedModalities:[],modalityMatch:'any'});
 const fail=():never=>{throw Error('Invalid preferences or unsupported version.');};
 export function validatePreferences(input:unknown):Preferences{
  if(!input||typeof input!=='object'||Array.isArray(input))return fail();
@@ -20,19 +20,23 @@ export function validatePreferences(input:unknown):Preferences{
  // Version 0 was the partial-settings prototype; migrate through current defaults.
  if(value.version!==0&&value.version!==1)return fail();
  const p={...defaults(),...value,version:1} as Preferences;
+ if(value.speedMode==='conservative'||value.speedMode==='optimistic')p.speedMode='estimates';
  if(typeof p.activeProfile!=='string'||p.activeProfile.length>200||typeof p.search!=='string'||p.search.length>2000||typeof p.benchmarkKey!=='string'||p.benchmarkKey.length>12000)return fail();
- if(![7,14,30,90,365,3650].includes(p.days)||!['score','new','likes','downloads','benchmark'].includes(p.sort)||!['all','permissive','commercial','noncommercial','paid'].includes(p.licenseMode)||!['conservative','optimistic'].includes(p.speedMode))return fail();
+ if(![7,14,30,90,365,3650].includes(p.days)||!['score','new','likes','downloads','benchmark'].includes(p.sort)||!['all','permissive','commercial','noncommercial','paid'].includes(p.licenseMode)||!['estimates','measured-only'].includes(p.speedMode))return fail();
  for(const field of ['fitOnly','groupFamilies','groupTypes','excludePaid','knownLicensesOnly'] as const)if(typeof p[field]!=='boolean')return fail();
  for(const [values,allowed] of [[p.selectedTypes,Object.keys(typeLabels)],[p.selectedCapabilities,Object.keys(capabilityLabels)]] as const){
   if(!Array.isArray(values)||values.length>allowed.length||values.some(v=>typeof v!=='string'||!allowed.includes(v))||new Set(values).size!==values.length)return fail();
  }
  if(!p.weights||typeof p.weights!=='object')return fail();
  for(const key of ['quality','fit','interest','recency'] as const)if(typeof p.weights[key]!=='number'||!Number.isFinite(p.weights[key])||p.weights[key]<0||p.weights[key]>100)return fail();
+ if(!p.variantChoices||typeof p.variantChoices!=='object'||Array.isArray(p.variantChoices)||Object.keys(p.variantChoices).length>500||Object.entries(p.variantChoices).some(([k,v])=>k.length>200||typeof v!=='string'||v.length>500))return fail();
+ if(!Array.isArray(p.selectedLanguages)||p.selectedLanguages.length>128||p.selectedLanguages.some(v=>typeof v!=='string'||!/^([a-z]{2,3}(-[a-z0-9]{2,8})*|multilingual|unknown)$/.test(v)))return fail();
+ if(!Array.isArray(p.selectedModalities)||p.selectedModalities.length>5||p.selectedModalities.some(v=>!['text','image','audio','video','unknown'].includes(v))||!['any','all','text-only'].includes(p.modalityMatch))return fail();
  // Reconstruct rather than retaining unrecognized or prototype-related fields.
  return {version:1,activeProfile:p.activeProfile,search:p.search,days:p.days,sort:p.sort,fitOnly:p.fitOnly,
   groupFamilies:p.groupFamilies,groupTypes:p.groupTypes,benchmarkKey:p.benchmarkKey,licenseMode:p.licenseMode,
   excludePaid:p.excludePaid,knownLicensesOnly:p.knownLicensesOnly,selectedTypes:[...p.selectedTypes],selectedCapabilities:[...p.selectedCapabilities],
-  weights:{quality:p.weights.quality,fit:p.weights.fit,interest:p.weights.interest,recency:p.weights.recency},speedMode:p.speedMode};
+  weights:{quality:p.weights.quality,fit:p.weights.fit,interest:p.weights.interest,recency:p.weights.recency},speedMode:p.speedMode,variantChoices:Object.fromEntries(Object.entries(p.variantChoices)),selectedLanguages:[...new Set(p.selectedLanguages)],selectedModalities:[...new Set(p.selectedModalities)],modalityMatch:p.modalityMatch};
 }
 export function parsePreferenceFile(text:string):PreferenceFile{
  if(new TextEncoder().encode(text).length>MAX_JSON_BYTES)throw Error('Preferences exceed the 64 KiB limit.');

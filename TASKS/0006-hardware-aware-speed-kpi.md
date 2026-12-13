@@ -1,11 +1,11 @@
 # 0006 Show hardware-aware model speed KPI
 
-Status: open
+Status: done
 Priority: medium
 Subsystem: catalog
 Depends on: none
-Owner: unassigned
-Agent: unassigned
+Owner: codex
+Agent: codex
 
 ## Context
 
@@ -31,3 +31,5 @@ Give users an impression of how fast a model will run on their selected hardware
 ## Agent Notes
 
 - 2026-12-13: Added from the user's follow-up while 0004 was in progress. Planned separately from quality benchmarks; implementation has not started.
+
+- 2026-12-13: Added optional profile bandwidth/compute, hardware identity and workload fields; legacy profiles remain valid. `scripts/performance.py` ingests fully attributed speed metrics with conversions; `src/speed.ts` matches exact variants/revisions/hardware/workloads and recent results, selects best compatible runtime/variant measurements, and otherwise provides explicitly theoretical dense-LLM decode ceilings. Speech and embedding units stay separate and unsupported cases are unavailable. Added Ollama/oMLX/mlx-serve runtime families. Speed/variant preferences persist and share. Expanded discovery to 1,000 + 200 parent budgets, four workers, quota pacing, and visible catalog counts. Artifact tests caught canonical redirects; grouping now deduplicates aliases. Final catalog has 1,197 unique repositories. Unit tests and desktop/mobile speed fixtures pass.

@@ -115,4 +115,17 @@ class ModelTypeTests(unittest.TestCase):
         self.assertEqual(select_models({'a':multi},cutoff,10),[multi])
         self.assertEqual(select_models(records,cutoff,0),[])
 
+class CanonicalRepositoryTests(unittest.TestCase):
+    def test_redirected_repositories_deduplicate_and_resolve_parent_aliases(self):
+        records = [
+            {'id':'a/canonical','parents':[],'types':['llm']},
+            {'id':'a/canonical','parents':[],'aliases':['a/old'],'types':['embedding']},
+            {'id':'a/tune','parents':[{'id':'a/old','relation':'fine-tune'}]},
+        ]
+        result=group_models(records)
+        self.assertEqual(len(result),2)
+        self.assertEqual(result[0]['types'],['embedding','llm'])
+        self.assertEqual(result[1]['parents'][0]['id'],'a/canonical')
+        self.assertEqual(result[0]['family'],result[1]['family'])
+
 if __name__=='__main__': unittest.main()

@@ -17,6 +17,10 @@ class PublishedCatalogTests(unittest.TestCase):
                 self.assertTrue(model['types'])
                 self.assertIn('effective_license', model)
                 self.assertIn('license_info', model)
+                self.assertIn('languages', model)
+                self.assertIn('embedding_modalities', model)
+                self.assertIn('overview', model)
+                self.assertTrue(model['overview']['source'].startswith('https://huggingface.co/'))
                 for variant in model['variants']:
                     self.assertEqual(variant['source_repo'], model['id'])
                     if variant['size_gb'] is not None:

@@ -9,27 +9,67 @@ import re
 import time
 import urllib.parse
 import urllib.request
+import urllib.error
+import threading
 from licenses import license_info, annotate_licenses
+from performance import inference_config, performance_results
+from model_metadata import metadata, inherit_quant_metadata
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / 'public/data/catalog.json'
 API = 'https://huggingface.co/api/models'
 NOW = dt.datetime.now(dt.timezone.utc)
-MAX_MODELS = int(os.getenv('MAX_MODELS', '160'))
+MAX_MODELS = int(os.getenv('MAX_MODELS', '1000'))
+MAX_PARENTS = int(os.getenv('MAX_PARENTS', '200'))
+QUERY_LIMIT = int(os.getenv('QUERY_LIMIT', '500'))
 DAYS = int(os.getenv('DISCOVERY_DAYS', '90'))
 
+_quota_lock = threading.Lock()
+_api_pause_until = 0.0
+
 def fetch(url):
+    global _api_pause_until
     headers = {'User-Agent':'llm-radar/0.2', 'Accept':'application/json'}
     for attempt in range(3):
+        if url.startswith(API):
+            while True:
+                with _quota_lock:
+                    delay = _api_pause_until - time.monotonic()
+                if delay <= 0:
+                    break
+                time.sleep(min(delay, 30))
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=25) as r:
+                if url.startswith(API):
+                    quota = re.search(r'r=(\d+);t=(\d+)', r.headers.get('RateLimit', ''))
+                    if quota and int(quota[1]) < 8:
+                        with _quota_lock:
+                            _api_pause_until = max(_api_pause_until, time.monotonic()+int(quota[2])+1)
                 return json.load(r)
+        except urllib.error.HTTPError as error:
+            if error.code == 429 and url.startswith(API):
+                quota = re.search(r'r=(\d+);t=(\d+)', error.headers.get('RateLimit', ''))
+                delay = int(quota[2])+1 if quota else 60
+                with _quota_lock:
+                    _api_pause_until = max(_api_pause_until, time.monotonic()+delay)
+            if attempt == 2: raise
+            time.sleep(2 ** attempt)
         except Exception:
             if attempt == 2: raise
             time.sleep(2 ** attempt)
 
 def query(sort, task):
-    return fetch(API+'?'+urllib.parse.urlencode({'pipeline_tag':task,'sort':sort,'direction':-1,'limit':250,'full':'true'}))
+    return fetch(API+'?'+urllib.parse.urlencode({'pipeline_tag':task,'sort':sort,'direction':-1,'limit':QUERY_LIMIT,'full':'true'}))
+
+def read_model_card(info):
+    try:
+        url = 'https://huggingface.co/'+urllib.parse.quote(info['id'],safe='/')+'/resolve/'+str(info.get('sha') or 'main')+'/README.md'
+        with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'llm-radar/0.2'}), timeout=20) as response:
+            return response.read(262144).decode('utf-8', errors='replace')
+    except Exception:
+        return ''
+
 
 def tensor_estimate(info):
     counts=(info.get('safetensors') or {}).get('parameters') or {}
@@ -58,13 +98,13 @@ def variants(info):
         expected=int(parts[0][1][3]) if parts[0][1] else 1
         if len(parts)!=expected: continue
         size=round(sum(file_size(p[0]) for p in parts)/1e9,3) if all(file_size(p[0]) for p in parts) else None
-        result.append({'id':name,'format':'GGUF','size_gb':size,'size_source':'file_bytes' if size is not None else 'unknown','url':url,'runtime':['llama.cpp']})
+        result.append({'id':name,'format':'GGUF','size_gb':size,'size_source':'file_bytes' if size is not None else 'unknown','url':url,'runtime':['llama.cpp','ollama']})
     if tensors or (info.get('safetensors') or {}).get('parameters'):
         measured=bool(tensors) and all(file_size(s) for s in tensors)
         size=round(sum(file_size(s) for s in tensors)/1e9,3) if measured else tensor_estimate(info)
         low=repo.lower()+' '+' '.join(info.get('tags') or []).lower()
         fmt=next((f for f in ['NVFP4','MXFP4','FP8','AWQ','GPTQ','MLX'] if f.lower() in low),'Safetensors')
-        result.append({'id':repo,'format':fmt,'size_gb':size,'size_source':'file_bytes' if measured else 'dtype_estimate' if size is not None else 'unknown','url':url,'runtime':['mlx'] if fmt=='MLX' else ['vllm','sglang','transformers']})
+        result.append({'id':repo,'format':fmt,'size_gb':size,'size_source':'file_bytes' if measured else 'dtype_estimate' if size is not None else 'unknown','url':url,'runtime':['mlx','omlx','mlx-serve'] if fmt=='MLX' else ['vllm','sglang','transformers']})
     return result
 
 def upstream(info):
@@ -104,7 +144,23 @@ def relationships(info):
 
 def group_models(records):
     """Assign connected families without merging repository-specific metadata."""
-    by_id = {r['id']: r for r in records}
+    by_id = {}
+    for record in records:
+        previous = by_id.get(record['id'])
+        if previous is None:
+            by_id[record['id']] = record
+        else:
+            previous['aliases'] = sorted(set(previous.get('aliases', [])) | set(record.get('aliases', [])))
+            for key in ('types', 'type_evidence', 'capabilities', 'capability_evidence'):
+                previous[key] = sorted(set(previous.get(key, [])) | set(record.get(key, [])))
+    records = list(by_id.values())
+    aliases = {alias: record['id'] for record in records for alias in record.get('aliases', [])}
+    for record in records:
+        for parent in record.get('parents', []):
+            seen = set()
+            while parent['id'] in aliases and parent['id'] not in seen:
+                seen.add(parent['id'])
+                parent['id'] = aliases[parent['id']]
     links = {}
     for record in records:
         parents = record.setdefault('parents', [])
@@ -213,13 +269,13 @@ def benchmarks(info):
 MODEL_TYPES = {
     'text-generation': 'llm', 'text2text-generation': 'llm',
     'image-text-to-text': 'vision-language', 'visual-question-answering': 'vision-language',
-    'feature-extraction': 'embedding', 'sentence-similarity': 'embedding',
+    'feature-extraction': 'embedding', 'sentence-similarity': 'embedding', 'image-feature-extraction': 'embedding',
     'text-to-speech': 'tts', 'text-to-audio': 'tts',
     'automatic-speech-recognition': 'stt', 'text-ranking': 'reranker',
     'audio-to-audio': 'audio-to-audio',
 }
 DISCOVERY_TASKS = ('text-generation', 'image-text-to-text', 'feature-extraction',
-                   'text-to-speech', 'automatic-speech-recognition', 'text-ranking', 'audio-to-audio')
+                   'text-to-speech', 'automatic-speech-recognition', 'text-ranking', 'audio-to-audio', 'image-feature-extraction')
 
 
 def classify(info):
@@ -278,7 +334,21 @@ def normalize(info):
     total=(info.get('safetensors') or {}).get('total')
     card=info.get('cardData') or {}
     license_name=card.get('license') or next((t.split(':',1)[1] for t in tags if t.startswith('license:')),'unknown')
-    return {'license_info':license_info(info),'parents':relationships(info),'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'types':types,'type_evidence':type_evidence,'capabilities':capabilities,'capability_evidence':capability_evidence,'categories':cats,'benchmarks':benchmarks(info),'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
+    return {'revision':info.get('sha'),'inference':inference_config(info),'performance':performance_results(info),'license_info':license_info(info),'parents':relationships(info),'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'types':types,'type_evidence':type_evidence,'capabilities':capabilities,'capability_evidence':capability_evidence,'categories':cats,'benchmarks':benchmarks(info),'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
+
+def write_catalog(catalog):
+    # One repository per line keeps generated diffs reviewable without indent bloat.
+    compact = lambda value: json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+    lines = ['{']
+    lines.extend('  '+json.dumps(key)+': '+compact(value)+',' for key, value in catalog.items() if key != 'models')
+    lines.append('  "models": [')
+    lines.append(',\n'.join('    '+compact(model) for model in catalog['models']))
+    lines.extend(['  ]', '}'])
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    temp = OUT.with_suffix('.tmp')
+    temp.write_text('\n'.join(lines)+'\n')
+    temp.replace(OUT)
+
 
 def main():
     warnings=[]
@@ -297,33 +367,69 @@ def main():
     if not successes: raise RuntimeError('Discovery failed; preserving existing catalog')
     cutoff=NOW-dt.timedelta(days=DAYS)
     selected = select_models(found, cutoff, MAX_MODELS)
-    records=[]
-    for x in selected[:MAX_MODELS]:
+    def collect(x):
+        notices = []
         try:
-            detail=fetch(API+'/'+urllib.parse.quote(x['id'],safe='/')+'?blobs=true')
-            records.append(normalize({**x,**detail}))
+            detail = fetch(API+'/'+urllib.parse.quote(x['id'],safe='/')+'?blobs=true')
+            merged = {**x, **detail}
         except Exception as e:
-            warnings.append(f"Detail unavailable: {x['id']} ({type(e).__name__})")
-            records.append(normalize(x))
+            notices.append(f"Detail unavailable: {x['id']} ({type(e).__name__})")
+            merged = x
+        # The model-info API only returns a subset of config.json.
+        types = classify(merged)[0]
+        if 'llm' in types:
+            try:
+                config = fetch('https://huggingface.co/'+urllib.parse.quote(x['id'],safe='/')+'/resolve/'+str(merged.get('sha') or 'main')+'/config.json')
+                if isinstance(config, dict):
+                    merged['_full_config'] = config
+            except Exception:
+                # Missing/gated configs do not invalidate otherwise useful public metadata.
+                pass
+        record = {**normalize(merged), **metadata(merged, read_model_card(merged))}
+        if x['id'] != record['id']:
+            record['aliases'] = [x['id']]
+        return record, notices
+    records = []
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        for index, (record, notices) in enumerate(executor.map(collect, selected), 1):
+            records.append(record)
+            warnings.extend(notices)
+            if index % 100 == 0:
+                print(f'Collected {index}/{len(selected)} repositories', flush=True)
     # Resolve multi-level explicit ancestry with a shared request budget.
     known = {r['id'] for r in records}
     attempted = set(known)
-    for _ in range(40):
+    for _ in range(MAX_PARENTS):
         missing = sorted({p['id'] for r in records for p in r['parents']} - attempted)
         if not missing:
             break
         parent = missing[0]
         attempted.add(parent)
         try:
-            records.append(normalize(fetch(API+'/'+urllib.parse.quote(parent,safe='/')+'?blobs=true')))
+            record, notices = collect({'id': parent})
+            records.append(record)
+            warnings.extend(notices)
         except Exception as e:
             warnings.append(f'Parent unavailable: {parent} ({type(e).__name__})')
     records=annotate_licenses(group_models(records))
+    by_id = {r['id']: r for r in records}
+    # Quantization preserves architecture; this is config provenance, never speed inheritance.
+    for _ in range(10):
+        changed = False
+        for record in records:
+            parents = record['parents']
+            if record['inference']['dense'] or len(parents) != 1 or parents[0]['relation'] != 'quantization':
+                continue
+            parent = by_id.get(parents[0]['id'])
+            if parent and parent['inference']['dense']:
+                record['inference'] = dict(parent['inference'])
+                record['parameters_b'] = record['parameters_b'] or parent['parameters_b']
+                changed = True
+        if not changed:
+            break
+    records = inherit_quant_metadata(records)
     if not records: raise RuntimeError('Empty catalog; preserving previous data')
-    OUT.parent.mkdir(parents=True,exist_ok=True)
-    tmp=OUT.with_suffix('.tmp')
-    tmp.write_text(json.dumps({'schema_version':2,'generated_at':NOW.isoformat(),'models':records,'warnings':warnings[:30]},indent=2)+'\n')
-    tmp.replace(OUT)
+    write_catalog({'schema_version':2,'generated_at':NOW.isoformat(),'models':records,'warnings':warnings[:30],'discovery':{'max_models':MAX_MODELS,'max_parents':MAX_PARENTS,'query_limit':QUERY_LIMIT,'window_days':DAYS,'candidate_count':len(found),'selected_count':len(selected)}})
     print(f'Wrote {len(records)} models')
 
 if __name__=='__main__': main()
