@@ -1,11 +1,11 @@
 # 0002 Show sourced benchmark results
 
-Status: open
+Status: done
 Priority: medium
 Subsystem: catalog
 Depends on: none
-Owner: unassigned
-Agent: unassigned
+Owner: codex
+Agent: codex
 
 ## Context
 
@@ -30,3 +30,5 @@ Expose available benchmark results so users can quickly judge model relevance. T
 ## Agent Notes
 
 - 2026-12-13: Planned from the user request; implementation has not started.
+
+- 2026-12-13: Added model-index ingestion with source/revision, scales, settings, and repository attribution. `src/benchmarks.ts` rejects incomparable/conflicting results for ranking; cards/details and protocol selector expose results without inheritance. README documents coverage. CI now runs `npm test`; 14 collector tests, 2 Node tests, build, and browser fixture checks pass. Prose-only scores remain unavailable by design.

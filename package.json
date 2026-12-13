@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "update:data": "python3 scripts/update_catalog.py"
+    "update:data": "python3 scripts/update_catalog.py",
+    "test": "node --experimental-strip-types --test scripts/test_*.mjs"
   },
   "dependencies": {
     "mithril": "^2.3.6",

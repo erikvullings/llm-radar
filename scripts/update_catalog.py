@@ -2,6 +2,7 @@
 """Public metadata only. Never reads hardware profiles."""
 import datetime as dt
 import json
+import math
 import os
 import pathlib
 import re
@@ -154,6 +155,60 @@ def group_models(records):
     return records
 
 
+def benchmarks(info):
+    """Read publisher-supplied model-index; never infer scores from prose."""
+    card = info.get('cardData') or {}
+    entries = card.get('model-index') or info.get('model-index') or []
+    if not isinstance(entries, list):
+        return []
+    results = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        evaluated = entry.get('name', '')
+        evaluated = evaluated if isinstance(evaluated, str) and re.fullmatch(r'[^/\s]+/[^/\s]+', evaluated) else info['id']
+        evaluations = entry.get('results') or []
+        if not isinstance(evaluations, list):
+            continue
+        for evaluation in evaluations:
+            if not isinstance(evaluation, dict):
+                continue
+            dataset, task = evaluation.get('dataset') or {}, evaluation.get('task') or {}
+            metrics = evaluation.get('metrics') or []
+            if not isinstance(dataset, dict) or not isinstance(task, dict) or not isinstance(metrics, list):
+                continue
+            for metric in metrics:
+                if not isinstance(metric, dict):
+                    continue
+                raw = metric.get('value')
+                if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+                    continue
+                try:
+                    value = float(raw.rstrip('%')) if isinstance(raw, str) else float(raw)
+                except ValueError:
+                    continue
+                if not math.isfinite(value):
+                    continue
+                unit = metric.get('unit') or ('percent' if isinstance(raw, str) and raw.endswith('%') else None)
+                bounds = {'percent': [0, 100], '%': [0, 100], 'fraction': [0, 1]}.get(unit) if isinstance(unit, str) else None
+                kind = str(metric.get('type') or 'unknown')
+                direction = metric.get('direction')
+                if direction not in ('higher', 'lower'):
+                    direction = 'lower' if kind.lower() in ('wer', 'cer', 'perplexity', 'loss') else 'higher' if kind.lower() in ('accuracy', 'acc', 'f1', 'exact_match', 'bleu', 'rouge') else None
+                settings = {k: dataset[k] for k in ('config', 'split', 'revision', 'args') if k in dataset}
+                settings['metric_args'] = metric.get('args')
+                comparable = bool(bounds and direction and dataset.get('type') and dataset.get('split') and dataset.get('revision') and task.get('type') and 0 <= value <= bounds[1])
+                key = json.dumps([dataset.get('type'), task.get('type'), kind, metric.get('name'), settings, bounds, direction], sort_keys=True)
+                results.append({'name': str(metric.get('name') or kind), 'dataset': str(dataset.get('name') or dataset.get('type') or 'Unknown dataset'),
+                                'dataset_id': dataset.get('type'), 'metric': kind, 'value': value, 'unit': unit,
+                                'bounds': bounds, 'direction': direction, 'settings': settings,
+                                'comparison_key': key if comparable else None, 'evaluated_repo': evaluated,
+                                'revision': entry.get('revision'), 'date': evaluation.get('date'),
+                                'source': 'https://huggingface.co/' + info['id'] + '/blob/' + str(info.get('sha') or 'main') + '/README.md',
+                                'provenance': 'Publisher-reported model-card metadata'})
+    return results
+
+
 def normalize(info):
     repo=info['id']
     name=repo.split('/')[-1]
@@ -166,7 +221,7 @@ def normalize(info):
     total=(info.get('safetensors') or {}).get('total')
     card=info.get('cardData') or {}
     license_name=card.get('license') or next((t.split(':',1)[1] for t in tags if t.startswith('license:')),'unknown')
-    return {'parents':relationships(info),'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'categories':cats,'benchmarks':{},'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
+    return {'parents':relationships(info),'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'categories':cats,'benchmarks':benchmarks(info),'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
 
 def main():
     warnings=[]

@@ -1,5 +1,5 @@
 import unittest
-from update_catalog import upstream, group_models, variants, relationships
+from update_catalog import upstream, group_models, variants, relationships, benchmarks
 
 class CatalogTests(unittest.TestCase):
     def test_explicit_quantization(self):
@@ -25,7 +25,6 @@ class CatalogTests(unittest.TestCase):
         info['siblings'].pop()
         self.assertEqual(variants(info),[])
 
-if __name__=='__main__': unittest.main()
 
 class FamilyTests(unittest.TestCase):
     def record(self, name, parents=()):
@@ -55,3 +54,33 @@ class FamilyTests(unittest.TestCase):
         group_models(records)
         self.assertEqual(records[0]['family'],'x/missing')
         self.assertEqual(records[0]['family'],records[1]['family'])
+
+class BenchmarkTests(unittest.TestCase):
+    def info(self, metric, **dataset):
+        return {'id':'a/model','sha':'abc','cardData':{'model-index':[{'name':'Model','results':[{'task':{'type':'text-generation'},'dataset':{'type':'mmlu','name':'MMLU','split':'test','revision':'v1',**dataset},'metrics':[metric]}]}]}}
+
+    def test_explicit_scale_and_protocol(self):
+        result=benchmarks(self.info({'type':'accuracy','value':'85%'}))[0]
+        self.assertEqual(result['value'],85)
+        self.assertEqual(result['bounds'],[0,100])
+        self.assertTrue(result['comparison_key'])
+        self.assertIn('/abc/',result['source'])
+        self.assertEqual(result['evaluated_repo'],'a/model')
+
+    def test_unknown_scale_and_missing_protocol(self):
+        self.assertIsNone(benchmarks(self.info({'type':'accuracy','value':85}))[0]['comparison_key'])
+        self.assertIsNone(benchmarks(self.info({'type':'accuracy','unit':'percent','value':85},revision=None))[0]['comparison_key'])
+
+    def test_malformed_and_absent(self):
+        for metric in [{'value':'oops'},{'value':float('nan')},{'value':True},None]:
+            self.assertEqual(benchmarks(self.info(metric)),[])
+        self.assertEqual(benchmarks({'id':'a/m'}),[])
+        self.assertEqual(benchmarks({'id':'a/m','cardData':{'model-index':'bad'}}),[])
+
+    def test_protocol_and_direction(self):
+        a=benchmarks(self.info({'type':'wer','value':0.1,'unit':'fraction'}))[0]
+        b=benchmarks(self.info({'type':'wer','value':0.1,'unit':'fraction'},revision='v2'))[0]
+        self.assertEqual(a['direction'],'lower')
+        self.assertNotEqual(a['comparison_key'],b['comparison_key'])
+
+if __name__=='__main__': unittest.main()
