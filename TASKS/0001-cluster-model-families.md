@@ -1,11 +1,11 @@
 # 0001 Cluster related model families
 
-Status: open
+Status: done
 Priority: medium
 Subsystem: catalog
 Depends on: none
-Owner: unassigned
-Agent: unassigned
+Owner: codex
+Agent: codex
 
 ## Context
 
@@ -30,3 +30,5 @@ Group models of the same family, including quantizations, fine-tunes, adapters, 
 ## Agent Notes
 
 - 2026-12-13: Planned from the user request; implementation has not started.
+
+- 2026-12-13: Implemented explicit relationship graph and bounded recursive parent discovery in `scripts/update_catalog.py`; repositories remain separate to preserve scores and licenses. Schema 2 retains schema 1 UI compatibility. Grouped/flat UI and ancestry details added in `src/main.ts`; 10 collector tests and build pass. Headless Chrome checked family cards, flat toggle, and details with no runtime errors. Fresh catalog regeneration is deferred until all four tasks are integrated.

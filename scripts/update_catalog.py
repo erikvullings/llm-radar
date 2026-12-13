@@ -78,20 +78,81 @@ def upstream(info):
     if isinstance(base,list) and len(base)==1: base=base[0]
     return base if isinstance(base,str) and re.fullmatch(r'[^/\s]+/[^/\s]+',base) else None
 
+def relationships(info):
+    """Keep every explicit edge; names are never ancestry evidence."""
+    card = info.get('cardData') or {}
+    edges = set()
+    aliases = {'quantized': 'quantization', 'finetune': 'fine-tune',
+               'adapter': 'adapter', 'merge': 'merge'}
+    for tag in info.get('tags') or []:
+        match = re.fullmatch(r'base_model:(quantized|finetune|adapter|merge):([^/\s]+/[^/\s]+)', tag)
+        if match:
+            edges.add((match[2], aliases[match[1]]))
+    bases = card.get('base_model') or []
+    if isinstance(bases, str):
+        bases = [bases]
+    relation = aliases.get(card.get('base_model_relation'), 'adaptation')
+    if isinstance(bases, list):
+        for base in bases:
+            if isinstance(base, str) and re.fullmatch(r'[^/\s]+/[^/\s]+', base):
+                if not any(parent == base for parent, _ in edges):
+                    edges.add((base, relation))
+    return [{'id': parent, 'relation': relation} for parent, relation in sorted(edges)]
+
+
 def group_models(records):
-    by_id={r['id']:r for r in records}
-    result=[]
-    for r in records:
-        parent=by_id.get(r.get('quantized_from'))
-        if parent is not None and parent is not r and not parent.get('quantized_from'):
-            parent['variants'].extend(r['variants'])
-            parent.setdefault('related_repositories',[]).append(r['id'])
-        else:
-            result.append(r)
-    for r in result:
-        r['family']=r['id']
-        r['variants']=list({(v['source_repo'],v['id']):v for v in r['variants']}.values())
-    return result
+    """Assign connected families without merging repository-specific metadata."""
+    by_id = {r['id']: r for r in records}
+    links = {}
+    for record in records:
+        parents = record.setdefault('parents', [])
+        if not parents and record.get('quantized_from'):
+            parents.append({'id': record['quantized_from'], 'relation': 'quantization'})
+        links.setdefault(record['id'], set())
+        record['relationship_notes'] = []
+        for parent in parents:
+            links[record['id']].add(parent['id'])
+            links.setdefault(parent['id'], set()).add(record['id'])
+            if parent['id'] not in by_id:
+                record['relationship_notes'].append('Parent unavailable: ' + parent['id'])
+        if len({p['id'] for p in parents}) > 1:
+            record['relationship_notes'].append('Multiple parents; all ancestry links preserved')
+    visited = set()
+    for node in sorted(links):
+        if node in visited:
+            continue
+        component, pending = set(), [node]
+        while pending:
+            current = pending.pop()
+            if current in component:
+                continue
+            component.add(current)
+            pending.extend(links[current] - component)
+        visited.update(component)
+        roots = sorted(n for n in component if n not in by_id or not by_id[n]['parents'])
+        family = (roots or sorted(component))[0]
+        for member in component & by_id.keys():
+            by_id[member]['family'] = family
+    # Detect directed cycles independently of connected-component grouping.
+    state, cyclic, trail = {}, set(), []
+    def visit(node):
+        if state.get(node) == 1:
+            cyclic.update(trail[trail.index(node):])
+            return
+        if state.get(node) == 2 or node not in by_id:
+            return
+        state[node] = 1
+        trail.append(node)
+        for parent in by_id[node]['parents']:
+            visit(parent['id'])
+        trail.pop()
+        state[node] = 2
+    for node in by_id:
+        visit(node)
+    for node in cyclic:
+        by_id[node]['relationship_notes'].append('Ancestry cycle; family is a display group only')
+    return records
+
 
 def normalize(info):
     repo=info['id']
@@ -105,7 +166,7 @@ def normalize(info):
     total=(info.get('safetensors') or {}).get('total')
     card=info.get('cardData') or {}
     license_name=card.get('license') or next((t.split(':',1)[1] for t in tags if t.startswith('license:')),'unknown')
-    return {'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'categories':cats,'benchmarks':{},'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
+    return {'parents':relationships(info),'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'categories':cats,'benchmarks':{},'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
 
 def main():
     warnings=[]
@@ -135,19 +196,24 @@ def main():
         except Exception as e:
             warnings.append(f"Detail unavailable: {x['id']} ({type(e).__name__})")
             records.append(normalize(x))
-    # Resolve explicitly declared parents even if they missed the discovery window.
-    known={r['id'] for r in records}
-    missing=sorted({r['quantized_from'] for r in records if r.get('quantized_from') and r['quantized_from'] not in known})
-    for parent in missing[:40]:
+    # Resolve multi-level explicit ancestry with a shared request budget.
+    known = {r['id'] for r in records}
+    attempted = set(known)
+    for _ in range(40):
+        missing = sorted({p['id'] for r in records for p in r['parents']} - attempted)
+        if not missing:
+            break
+        parent = missing[0]
+        attempted.add(parent)
         try:
-            detail=fetch(API+'/'+urllib.parse.quote(parent,safe='/')+'?blobs=true')
-            records.append(normalize(detail))
-        except Exception as e: warnings.append(f'Parent unavailable: {parent} ({type(e).__name__})')
+            records.append(normalize(fetch(API+'/'+urllib.parse.quote(parent,safe='/')+'?blobs=true')))
+        except Exception as e:
+            warnings.append(f'Parent unavailable: {parent} ({type(e).__name__})')
     records=group_models(records)
     if not records: raise RuntimeError('Empty catalog; preserving previous data')
     OUT.parent.mkdir(parents=True,exist_ok=True)
     tmp=OUT.with_suffix('.tmp')
-    tmp.write_text(json.dumps({'schema_version':1,'generated_at':NOW.isoformat(),'models':records,'warnings':warnings[:30]},indent=2)+'\n')
+    tmp.write_text(json.dumps({'schema_version':2,'generated_at':NOW.isoformat(),'models':records,'warnings':warnings[:30]},indent=2)+'\n')
     tmp.replace(OUT)
     print(f'Wrote {len(records)} models')
 
