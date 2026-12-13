@@ -1,5 +1,5 @@
 import unittest
-from update_catalog import upstream, group_models, variants, relationships, benchmarks
+from update_catalog import upstream, group_models, variants, relationships, benchmarks, classify, select_models, DISCOVERY_TASKS
 
 class CatalogTests(unittest.TestCase):
     def test_explicit_quantization(self):
@@ -82,5 +82,37 @@ class BenchmarkTests(unittest.TestCase):
         b=benchmarks(self.info({'type':'wer','value':0.1,'unit':'fraction'},revision='v2'))[0]
         self.assertEqual(a['direction'],'lower')
         self.assertNotEqual(a['comparison_key'],b['comparison_key'])
+
+
+class ModelTypeTests(unittest.TestCase):
+    def test_speech_embedding_and_unknown(self):
+        for task, expected in [('text-to-speech','tts'),('automatic-speech-recognition','stt'),('feature-extraction','embedding'),('text-ranking','reranker')]:
+            types, caps, _, _ = classify({'pipeline_tag':task})
+            self.assertEqual(types,[expected])
+            self.assertEqual(caps,[])
+        self.assertEqual(classify({'id':'agent-in-name'})[0],['unknown'])
+        self.assertEqual(classify({'id':'agent-in-name'})[1],[])
+
+    def test_multitype_and_capability_evidence(self):
+        types, caps, evidence, cap_evidence=classify({'pipeline_tag':'text-generation','tags':['image-text-to-text','function-calling','agents']})
+        self.assertEqual(types,['llm','vision-language'])
+        self.assertEqual(set(caps),{'tool-use','agents'})
+        self.assertIn('image-text-to-text',evidence)
+        self.assertIn('function-calling',cap_evidence)
+
+    def test_balanced_deduplicated_discovery(self):
+        import datetime as dt
+        cutoff=dt.datetime(2020,1,1,tzinfo=dt.timezone.utc)
+        records={}
+        for task in DISCOVERY_TASKS:
+            for i in range(10):
+                key=task+'/'+str(i)
+                records[key]={'id':key,'createdAt':'2026-01-01T00:00:00Z','_discovered_tasks':[task],'likes':i}
+        records['old']={'id':'old','createdAt':'2019-01-01T00:00:00Z','_discovered_tasks':['text-generation']}
+        picked=select_models(records,cutoff,len(DISCOVERY_TASKS))
+        self.assertEqual({r['_discovered_tasks'][0] for r in picked},set(DISCOVERY_TASKS))
+        multi={'id':'a/multi','createdAt':'2026-01-01T00:00:00Z','_discovered_tasks':list(DISCOVERY_TASKS)}
+        self.assertEqual(select_models({'a':multi},cutoff,10),[multi])
+        self.assertEqual(select_models(records,cutoff,0),[])
 
 if __name__=='__main__': unittest.main()

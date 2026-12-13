@@ -1,11 +1,11 @@
 # 0003 Group and filter by model type
 
-Status: open
+Status: done
 Priority: medium
 Subsystem: catalog
 Depends on: none
-Owner: unassigned
-Agent: unassigned
+Owner: codex
+Agent: codex
 
 ## Context
 
@@ -30,3 +30,5 @@ Let users browse clusters such as LLMs/agent-capable models, embeddings, text-to
 ## Agent Notes
 
 - 2026-12-13: Planned from the user request; implementation has not started.
+
+- 2026-12-13: Added explicit task/type and capability evidence, seven balanced discovery pools, multi-select type/capability filters, counts/reset, and type-grouped browsing. `scripts/update_catalog.py` preserves sparse-pool capacity and deduplication; `src/model-types.ts` supplies UI selection helpers. 17 collector tests, 3 Node tests, build, and Chrome fixtures for speech selection, type sections, and filtered families pass. Metadata labels do not imply runtime support.

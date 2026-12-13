@@ -2,3 +2,5 @@
 .radar-pill{display:inline-flex;align-items:center;justify-content:center;min-height:26px;padding:4px 10px;line-height:1.2;font-size:12px;border-radius:999px;background:#26364b;vertical-align:middle;white-space:normal;text-align:center}.chips{align-items:center}
 
 .families{display:grid;gap:12px}.family{border:1px solid #40516b;border-radius:12px;padding:14px}.family>summary{cursor:pointer;overflow-wrap:anywhere}.family[open]>.cards{margin-top:14px}.family small{display:inline}
+
+.type-groups{display:grid;gap:24px}.benchmark-summary{font-size:13px;overflow-wrap:anywhere}.modal li{margin-bottom:12px}.modal small{overflow-wrap:anywhere}

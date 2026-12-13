@@ -209,40 +209,93 @@ def benchmarks(info):
     return results
 
 
+MODEL_TYPES = {
+    'text-generation': 'llm', 'text2text-generation': 'llm',
+    'image-text-to-text': 'vision-language', 'visual-question-answering': 'vision-language',
+    'feature-extraction': 'embedding', 'sentence-similarity': 'embedding',
+    'text-to-speech': 'tts', 'text-to-audio': 'tts',
+    'automatic-speech-recognition': 'stt', 'text-ranking': 'reranker',
+    'audio-to-audio': 'audio-to-audio',
+}
+DISCOVERY_TASKS = ('text-generation', 'image-text-to-text', 'feature-extraction',
+                   'text-to-speech', 'automatic-speech-recognition', 'text-ranking', 'audio-to-audio')
+
+
+def classify(info):
+    card = info.get('cardData') or {}
+    tags = {t.lower() for t in info.get('tags') or [] if isinstance(t, str)}
+    evidence = tags | {str(info.get('pipeline_tag') or ''), str(card.get('pipeline_tag') or '')}
+    evidence.update(info.get('_discovered_tasks') or [])
+    types = sorted({MODEL_TYPES[t] for t in evidence if t in MODEL_TYPES}) or ['unknown']
+    capabilities = []
+    for capability, tokens in {'coding': {'code', 'coding', 'coder'}, 'reasoning': {'reasoning', 'thinking'},
+                               'tool-use': {'tool-use', 'tool-calling', 'function-calling'},
+                               'agents': {'agent', 'agents', 'agentic'}}.items():
+        if tags & tokens:
+            capabilities.append(capability)
+    return types, capabilities, sorted(evidence & MODEL_TYPES.keys()), sorted(tags & {'agent','agents','agentic','tool-use','tool-calling','function-calling'})
+
+
+def select_models(found, cutoff, limit):
+    """Round-robin task pools, deduplicating repositories across pools."""
+    pools = {task: [] for task in DISCOVERY_TASKS}
+    for model in found.values():
+        try:
+            date = dt.datetime.fromisoformat((model.get('createdAt') or model.get('lastModified')).replace('Z', '+00:00'))
+            if date < cutoff:
+                continue
+        except (ValueError, AttributeError, TypeError):
+            continue
+        for task in model.get('_discovered_tasks') or [model.get('pipeline_tag')]:
+            if task in pools:
+                pools[task].append(model)
+    for pool in pools.values():
+        pool.sort(key=lambda x: (x.get('trendingScore') or 0, x.get('likes') or 0), reverse=True)
+    selected, seen = [], set()
+    while len(selected) < max(0, limit):
+        added = False
+        for pool in pools.values():
+            while pool and pool[0]['id'] in seen:
+                pool.pop(0)
+            if pool and len(selected) < limit:
+                model = pool.pop(0)
+                selected.append(model)
+                seen.add(model['id'])
+                added = True
+        if not added:
+            break
+    return selected
+
+
 def normalize(info):
     repo=info['id']
     name=repo.split('/')[-1]
     tags=info.get('tags') or []
-    low=(repo+' '+' '.join(tags)).lower()
-    cats=['general']
-    for label, tokens in [('coding',['coder','code']),('reasoning',['reasoning','thinking']),('vision',['vision','image-text-to-text']),('embedding',['feature-extraction','embedding'])]:
-        if any(t in low for t in tokens): cats.append(label)
+    types, capabilities, type_evidence, capability_evidence = classify(info)
+    cats = capabilities
     family=re.sub(r'(?i)[-_](?:gguf|mlx|nvfp4|mxfp4|fp8|awq|gptq|int4|int8)(?:[-_].*)?$','',name).lower()
     total=(info.get('safetensors') or {}).get('total')
     card=info.get('cardData') or {}
     license_name=card.get('license') or next((t.split(':',1)[1] for t in tags if t.startswith('license:')),'unknown')
-    return {'parents':relationships(info),'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'categories':cats,'benchmarks':benchmarks(info),'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
+    return {'parents':relationships(info),'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'types':types,'type_evidence':type_evidence,'capabilities':capabilities,'capability_evidence':capability_evidence,'categories':cats,'benchmarks':benchmarks(info),'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
 
 def main():
     warnings=[]
     found={}
     successes=0
-    for task in ('text-generation','image-text-to-text','feature-extraction'):
+    for task in DISCOVERY_TASKS:
         for sort in ('createdAt','trendingScore'):
             try:
                 for x in query(sort,task):
-                    if x.get('id'): found[x['id']]=x
+                    if x.get('id'):
+                        previous = found.get(x['id'], {})
+                        x['_discovered_tasks'] = sorted(set(previous.get('_discovered_tasks', [])) | {task})
+                        found[x['id']] = x
                 successes+=1
             except Exception as e: warnings.append(f'{task}/{sort}: {type(e).__name__}')
     if not successes: raise RuntimeError('Discovery failed; preserving existing catalog')
     cutoff=NOW-dt.timedelta(days=DAYS)
-    selected=[]
-    for x in found.values():
-        try:
-            date=dt.datetime.fromisoformat((x.get('createdAt') or x.get('lastModified')).replace('Z','+00:00'))
-            if date>=cutoff: selected.append(x)
-        except (ValueError,AttributeError,TypeError): continue
-    selected.sort(key=lambda x:(x.get('trendingScore') or 0,x.get('likes') or 0),reverse=True)
+    selected = select_models(found, cutoff, MAX_MODELS)
     records=[]
     for x in selected[:MAX_MODELS]:
         try:
