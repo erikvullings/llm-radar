@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {matchesMetadata,languageLabel} from '../src/model-metadata.ts';
+import {matchesMetadata,languageLabel,visibleLanguages} from '../src/model-metadata.ts';
 import {defaults,parsePreferenceFile,exportPreferences,makePermalink,readPermalink} from '../src/preferences.ts';
 test('Dutch support is explicit; unknown and multilingual are separate',()=>{
  assert.equal(languageLabel('nl'),'Dutch');
@@ -22,4 +22,11 @@ test('new language/input filters survive JSON and compressed links',async()=>{
  assert.deepEqual(parsePreferenceFile(file).preferences,preferences);
  const link=await makePermalink('https://example.test/',file);
  assert.deepEqual((await readPermalink(new URL(link).searchParams.get('prefs'))).preferences,preferences);
+});
+
+test('selected speech languages remain visible on cards with many language badges',()=>{
+ const languages=['ar','de','en','es','fr','it','ja','ko','nl','pt'];
+ assert.ok(visibleLanguages(languages,['nl']).includes('nl'));
+ assert.equal(visibleLanguages(languages,['nl']).length,8);
+ assert.equal(languages[0],'ar');
 });

@@ -1,4 +1,4 @@
-import {languageLabel,modalityLabels,matchesMetadata,type ModelMetadata} from './model-metadata';
+import {languageLabel,visibleLanguages,modalityLabels,matchesMetadata,type ModelMetadata} from './model-metadata';
 import {speedKpi,bestMeasuredVariant,formatSpeed,type InferenceConfig,type SpeedMeasurement} from './speed';
 import {defaults,restorePreferences,savePreferences,exportPreferences,parsePreferenceFile,makePermalink,MAX_JSON_BYTES} from './preferences';
 import {licenseLabels,matchesLicense,type LicenseInfo,type EffectiveLicense} from './licenses';
@@ -93,7 +93,7 @@ function card(x:Model){const s=fit(x,current()),speed=speedKpi(x,s.v,current(),p
 function details(){const x=selected;if(!x)return null;return m('.radar-overlay',m('.radar-modal',[m('h2',x.name),modelOverview(x),m('p.muted',x.architecture+' · '+x.license),licenseDetails(x),m('h3','Model types'),m('p',typesFor(x).map(t=>typeLabels[t]??t).join(' · ')),m('p.muted','Classification evidence: '+(x.type_evidence?.join(', ')||'unavailable')),m('p.muted','Agent/tool-use metadata: '+(x.capability_evidence?.join(', ')||'not stated')+'. Runtime agent behavior is not verified.'),m('h3','Model family'),m('p',x.family),m('ul',(x.parents??[]).map(p=>m('li',[p.relation+' of ',m('a',{href:'https://huggingface.co/'+p.id,target:'_blank',rel:'noopener'},p.id)]))),m('ul',(x.relationship_notes??[]).map(note=>m('li.warn',note))),speedDetails(x),m('h3','Your hardware'),m('table',[m('thead',m('tr',['Profile','Fit','Headroom'].map(v=>m('th',v)))),m('tbody',profiles.map(p=>{const s=fit(x,p);return m('tr',[m('td',p.name),m('td',s.status),m('td',s.headroom===null?'—':s.headroom.toFixed(1)+' GB')]);}))]),m('h3','Variants'),m('ul',x.variants.map(v=>m('li',[m('a',{href:v.url,target:'_blank',rel:'noopener'},v.source_repo??v.id),' · '+v.id+' · '+v.format+' · '+(v.size_gb===null?'Unknown size':v.size_gb+' GB')+(v.size_source==='dtype_estimate'?' (estimated)':'')]))),m('h3','Benchmarks'),benchmarkDetails(x),btn('Close',()=>selected=null)]));}
 function metadataBadges(x:Model){
  return m('.radar-chips',[
- ...((x.types??[]).some(t=>['tts','stt'].includes(t))?(x.languages??['unknown']).slice(0,8).map(code=>chip(languageLabel(code))):[]),
+ ...((x.types??[]).some(t=>['tts','stt'].includes(t))?visibleLanguages(x.languages??['unknown'],preferences.selectedLanguages).map(code=>chip(languageLabel(code))):[]),
  (x.languages?.length??0)>8&&(x.types??[]).some(t=>['tts','stt'].includes(t))?chip('+'+(x.languages!.length-8)+' languages'):null,
  ...(x.types?.includes('embedding')?(x.embedding_modalities??['unknown']).map(input=>chip(input==='unknown'?'Inputs unknown':'Input: '+(modalityLabels[input]??input))):[]),
  x.types?.includes('embedding')&&x.embedding_text_only?chip('Explicitly text-only'):null

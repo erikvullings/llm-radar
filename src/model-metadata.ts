@@ -15,3 +15,5 @@ export function matchesMetadata(model:ModelMetadata,languages:string[],modalitie
  }
  return true;
 }
+
+export const visibleLanguages=(languages:string[],selected:string[])=>[...languages].sort((a,b)=>Number(selected.includes(b))-Number(selected.includes(a))).slice(0,8);
