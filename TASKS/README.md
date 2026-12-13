@@ -17,5 +17,5 @@ When integrating, verify that type and license filters apply to individual model
 
 Additional requested features; independent planning tasks following the original four.
 
-- [ ] 0005 [Persist and share app preferences](0005-persist-and-share-preferences.md)
+- [x] 0005 [Persist and share app preferences](0005-persist-and-share-preferences.md)
 - [ ] 0006 [Show hardware-aware model speed KPI](0006-hardware-aware-speed-kpi.md)

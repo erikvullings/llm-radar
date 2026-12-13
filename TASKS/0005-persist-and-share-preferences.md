@@ -1,11 +1,11 @@
 # 0005 Persist and share app preferences
 
-Status: open
+Status: done
 Priority: medium
 Subsystem: frontend
 Depends on: none
-Owner: unassigned
-Agent: unassigned
+Owner: codex
+Agent: codex
 
 ## Context
 
@@ -30,3 +30,5 @@ Persist all user-controlled settings, including ranking weights, model-type/capa
 ## Agent Notes
 
 - 2026-12-13: Added from the user's follow-up while 0004 was in progress. This is additional work beyond the original request to implement 0001–0004; not started.
+
+- 2026-12-13: Centralized all controls in `src/preferences.ts` and integrated automatic lifecycle persistence, versioned JSON import/export, and bounded DEFLATE/base64url links. Native compression provides LZ77 without a new dependency. Exports redact hardware by default; explicit inclusion merges profiles by ID. Valid link parameters are consumed after application so subsequent edits survive reload. Unknown fields are discarded, legacy version 0 migrates, unavailable references fall back, and blocked storage is reported. Nine frontend tests, 23 Python tests, build, and fresh-context Chrome tests pass (reload, weights, exclusions, link privacy/opt-in, JSON import).

@@ -38,3 +38,8 @@ Only exact publisher declarations `commercial-only`, `commercial-license-require
 
 ## Catalog schema
 The collector writes schema version 2 with separate repository records, explicit ancestry, benchmark arrays, types/capabilities and evidence, and declared/effective license summaries. The UI can still read schema 1, but its previously collapsed variants have incomplete per-repository metadata; regenerate the catalog when upgrading. Hardware profiles remain in localStorage only. Preference persistence/sharing and speed KPIs are tracked in tasks 0005 and 0006.
+
+## Preferences and portable links
+All discovery controls and the active hardware selection are saved under `llm-radar.preferences.v1` in localStorage. Download/import versioned preference JSON, or copy a permalink containing URL-safe DEFLATE-compressed data (`?prefs=d1.…`, using the browser's LZ77-based compression API). Hardware names, specifications, and profile identifiers are excluded by default; explicitly check **Include hardware profiles** to share them. Included profiles are merged by ID when imported.
+
+Validated URL settings override saved settings, which override defaults. After applying a valid link, its parameter is removed from the current address so later edits survive reload. Missing profiles fall back to the first local profile; unavailable comparison protocols are cleared. Invalid links retain saved preferences; invalid files leave settings unchanged. JSON/expanded data is limited to 64 KiB, profiles to 30, and share URLs to 8,000 characters; use JSON for larger links or browsers without compression support. Storage failures are reported while settings remain usable for the session. Version-0 partial preference objects migrate to current defaults.

@@ -6,3 +6,5 @@
 .type-groups{display:grid;gap:24px}.benchmark-summary{font-size:13px;overflow-wrap:anywhere}.radar-modal li{margin-bottom:12px}.radar-modal small{overflow-wrap:anywhere}
 
 select{display:block;opacity:1;height:auto;min-height:40px;width:auto;max-width:100%}.radar-overlay{z-index:1000}.radar-modal{position:relative;display:block;color:#e5eaf2;box-shadow:0 12px 48px #0008}.layout>section{min-width:0}article h3{overflow-wrap:anywhere}
+
+.preferences{margin-top:16px}.preferences textarea{width:100%;min-height:90px;color:#e5eaf2;background:#101827;overflow-wrap:anywhere}
