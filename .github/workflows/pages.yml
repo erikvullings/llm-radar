@@ -35,6 +35,8 @@ jobs:
       - name: Refresh public catalog
         if: github.event_name != 'push' || steps.catalog.outputs.empty == 'true' || contains(github.event.head_commit.message, '[refresh catalog]')
         run: python3 scripts/update_catalog.py
+      - name: Validate published catalog
+        run: python3 -m unittest discover -s scripts -p 'test_catalog_integrity.py'
       - name: Commit refreshed catalog
         if: github.event_name != 'push' || steps.catalog.outputs.empty == 'true' || contains(github.event.head_commit.message, '[refresh catalog]')
         run: |

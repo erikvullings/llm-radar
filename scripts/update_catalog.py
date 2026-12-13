@@ -9,6 +9,7 @@ import re
 import time
 import urllib.parse
 import urllib.request
+from licenses import license_info, annotate_licenses
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / 'public/data/catalog.json'
@@ -277,7 +278,7 @@ def normalize(info):
     total=(info.get('safetensors') or {}).get('total')
     card=info.get('cardData') or {}
     license_name=card.get('license') or next((t.split(':',1)[1] for t in tags if t.startswith('license:')),'unknown')
-    return {'parents':relationships(info),'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'types':types,'type_evidence':type_evidence,'capabilities':capabilities,'capability_evidence':capability_evidence,'categories':cats,'benchmarks':benchmarks(info),'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
+    return {'license_info':license_info(info),'parents':relationships(info),'quantized_from':upstream(info),'id':repo,'name':name,'family':family,'creator':repo.split('/')[0],'created_at':info.get('createdAt') or info.get('lastModified'),'parameters_b':round(total/1e9,2) if isinstance(total,(int,float)) else None,'likes':info.get('likes') or 0,'downloads':info.get('downloads') or 0,'types':types,'type_evidence':type_evidence,'capabilities':capabilities,'capability_evidence':capability_evidence,'categories':cats,'benchmarks':benchmarks(info),'variants':[{**v,'source_repo':repo} for v in variants(info)],'url':'https://huggingface.co/'+repo,'license':license_name if isinstance(license_name,str) else 'unknown','architecture':(info.get('config') or {}).get('model_type') or 'unknown'}
 
 def main():
     warnings=[]
@@ -317,7 +318,7 @@ def main():
             records.append(normalize(fetch(API+'/'+urllib.parse.quote(parent,safe='/')+'?blobs=true')))
         except Exception as e:
             warnings.append(f'Parent unavailable: {parent} ({type(e).__name__})')
-    records=group_models(records)
+    records=annotate_licenses(group_models(records))
     if not records: raise RuntimeError('Empty catalog; preserving previous data')
     OUT.parent.mkdir(parents=True,exist_ok=True)
     tmp=OUT.with_suffix('.tmp')

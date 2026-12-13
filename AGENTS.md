@@ -27,7 +27,7 @@ Use TypeScript ES modules, explicit data types, and Mithril components. Follow s
 
 ## Testing Guidelines
 
-Use Python's standard-library `unittest`; name test files `test_*.py` and methods `test_*`. Add regression cases for collector changes, especially ancestry grouping, variant provenance, and incomplete shards. No coverage threshold or frontend test runner is configured. Run collector tests and `npm run build` before submitting; manually check affected browser interactions for UI changes.
+Use Python's standard-library `unittest`; name test files `test_*.py` and methods `test_*`. Add regression cases for collector changes, especially ancestry grouping, variant provenance, and incomplete shards. Frontend logic tests use Node's built-in test runner via `npm test` (Node.js 24). No coverage threshold is configured. Run collector tests, `npm test`, and `npm run build` before submitting; manually check affected browser interactions for UI changes.
 
 ## Commit & Pull Request Guidelines
 

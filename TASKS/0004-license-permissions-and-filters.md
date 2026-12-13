@@ -1,11 +1,11 @@
 # 0004 Show license permissions and filters
 
-Status: open
+Status: done
 Priority: medium
 Subsystem: catalog
 Depends on: none
-Owner: unassigned
-Agent: unassigned
+Owner: codex
+Agent: codex
 
 ## Context
 
@@ -31,3 +31,5 @@ Make license permissiveness easy to scan and filter. Users want to distinguish p
 ## Agent Notes
 
 - 2026-12-13: Planned from the user request; implementation has not started. Treat “commercial-only” as requiring a paid/separate commercial license, distinct from allowing commercial use; expose noncommercial restrictions separately.
+
+- 2026-12-13: Implemented conservative declared-license mappings, explicit alternatives/obligations, upstream constraints, badges, source links, paid-license exclusion, and strict/permission filters in `scripts/licenses.py`, `src/licenses.ts`, and `src/main.ts`. Refreshed schema-2 catalog: 200 repositories, 99 families, 35 publisher-reported results, no collection warnings. No current benchmark has sufficient protocol/scale metadata for ranking; raw results remain visible. Fixed framework CSS collisions that hid native selects and modal panels. 23 Python tests (including served-artifact integrity), 5 Node tests, build, synthetic license/filter checks, and real-catalog desktop/mobile checks pass. Browser check reduced 127 results to 83 permissive results, then 11 TTS results, with no runtime errors or mobile overflow. Tasks 0005 and 0006 record the requested follow-up work.
