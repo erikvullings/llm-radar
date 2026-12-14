@@ -6,7 +6,7 @@ export const modalityLabels:Record<string,string>={text:'Text',image:'Images',au
 const common:Record<string,string>={nl:'Dutch',en:'English',de:'German',fr:'French',es:'Spanish',zh:'Chinese',ja:'Japanese',multilingual:'Multilingual (languages unspecified)',unknown:'Unknown languages'};
 export function languageLabel(code:string){try{return common[code]??new Intl.DisplayNames(['en'],{type:'language'}).of(code)??code;}catch{return common[code]??code;}}
 export function matchesMetadata(model:ModelMetadata,languages:string[],modalities:string[],mode:string){
- if(languages.length&&!languages.some(language=>(model.languages??['unknown']).includes(language)))return false;
+ if(model.types?.some(type=>type==='tts'||type==='stt')&&languages.length&&!languages.some(language=>(model.languages??['unknown']).includes(language)))return false;
  if(mode==='text-only')return !!model.types?.includes('embedding')&&model.embedding_text_only===true;
  if(modalities.length){
   if(!model.types?.includes('embedding'))return false;

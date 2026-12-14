@@ -24,3 +24,5 @@ Additional requested features; independent planning tasks following the original
 
 - [x] 0007 [Fix import layout and collapse preferences](0007-fix-import-layout-and-collapse-preferences.md)
 - [x] 0008 [Explain models and filter languages/modalities](0008-model-overviews-languages-and-modalities.md)
+
+- [x] 0009 [Compact panels and speech-language filtering](0009-compact-panels-and-speech-language-filter.md)

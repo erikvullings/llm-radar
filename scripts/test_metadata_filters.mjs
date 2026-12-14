@@ -6,7 +6,10 @@ test('Dutch support is explicit; unknown and multilingual are separate',()=>{
  assert.equal(languageLabel('nl'),'Dutch');
  assert.ok(matchesMetadata({types:['tts'],languages:['nl','en']},['nl'],[],'any'));
  assert.equal(matchesMetadata({types:['stt'],languages:['multilingual']},['nl'],[],'any'),false);
- assert.equal(matchesMetadata({},['nl'],[],'any'),false);
+ assert.ok(matchesMetadata({},['nl'],[],'any'));
+ assert.ok(matchesMetadata({types:['llm'],languages:['en']},['nl'],[],'any'));
+ assert.ok(matchesMetadata({types:['embedding'],languages:['en']},['nl'],[],'any'));
+ assert.equal(matchesMetadata({types:['stt'],languages:['en']},['nl'],[],'any'),false);
 });
 test('embedding input filters support any, all, text-only and unknown',()=>{
  const model={types:['embedding'],embedding_modalities:['text','image'],embedding_text_only:false};

@@ -4,14 +4,14 @@ export const preferenceKey='llm-radar.preferences.v1';
 export const MAX_JSON_BYTES=65536,MAX_LINK_LENGTH=8000;
 export interface Preferences {
  version:1;activeProfile:string;search:string;days:number;sort:string;fitOnly:boolean;
- groupFamilies:boolean;groupTypes:boolean;benchmarkKey:string;licenseMode:string;
+ groupFamilies:boolean;groupTypes:boolean;filtersOpen:boolean;profileToolsOpen:boolean;benchmarkKey:string;licenseMode:string;
  excludePaid:boolean;knownLicensesOnly:boolean;selectedTypes:string[];selectedCapabilities:string[];
  weights:{quality:number;fit:number;interest:number;recency:number};
  speedMode:'estimates'|'measured-only';variantChoices:Record<string,string>;selectedLanguages:string[];selectedModalities:string[];modalityMatch:string;
 }
 export interface PreferenceFile {version:1;preferences:Preferences;profiles?:Profile[]}
 export const defaults=():Preferences=>({version:1,activeProfile:'',search:'',days:30,sort:'score',fitOnly:false,
- groupFamilies:true,groupTypes:false,benchmarkKey:'',licenseMode:'all',excludePaid:false,knownLicensesOnly:false,
+ groupFamilies:true,groupTypes:false,filtersOpen:false,profileToolsOpen:false,benchmarkKey:'',licenseMode:'all',excludePaid:false,knownLicensesOnly:false,
  selectedTypes:[],selectedCapabilities:[],weights:{quality:40,fit:30,interest:15,recency:15},speedMode:'estimates',variantChoices:{},selectedLanguages:[],selectedModalities:[],modalityMatch:'any'});
 const fail=():never=>{throw Error('Invalid preferences or unsupported version.');};
 export function validatePreferences(input:unknown):Preferences{
@@ -23,7 +23,7 @@ export function validatePreferences(input:unknown):Preferences{
  if(value.speedMode==='conservative'||value.speedMode==='optimistic')p.speedMode='estimates';
  if(typeof p.activeProfile!=='string'||p.activeProfile.length>200||typeof p.search!=='string'||p.search.length>2000||typeof p.benchmarkKey!=='string'||p.benchmarkKey.length>12000)return fail();
  if(![7,14,30,90,365,3650].includes(p.days)||!['score','new','likes','downloads','benchmark'].includes(p.sort)||!['all','permissive','commercial','noncommercial','paid'].includes(p.licenseMode)||!['estimates','measured-only'].includes(p.speedMode))return fail();
- for(const field of ['fitOnly','groupFamilies','groupTypes','excludePaid','knownLicensesOnly'] as const)if(typeof p[field]!=='boolean')return fail();
+ for(const field of ['fitOnly','groupFamilies','groupTypes','filtersOpen','profileToolsOpen','excludePaid','knownLicensesOnly'] as const)if(typeof p[field]!=='boolean')return fail();
  for(const [values,allowed] of [[p.selectedTypes,Object.keys(typeLabels)],[p.selectedCapabilities,Object.keys(capabilityLabels)]] as const){
   if(!Array.isArray(values)||values.length>allowed.length||values.some(v=>typeof v!=='string'||!allowed.includes(v))||new Set(values).size!==values.length)return fail();
  }
@@ -34,7 +34,7 @@ export function validatePreferences(input:unknown):Preferences{
  if(!Array.isArray(p.selectedModalities)||p.selectedModalities.length>5||p.selectedModalities.some(v=>!['text','image','audio','video','unknown'].includes(v))||!['any','all','text-only'].includes(p.modalityMatch))return fail();
  // Reconstruct rather than retaining unrecognized or prototype-related fields.
  return {version:1,activeProfile:p.activeProfile,search:p.search,days:p.days,sort:p.sort,fitOnly:p.fitOnly,
-  groupFamilies:p.groupFamilies,groupTypes:p.groupTypes,benchmarkKey:p.benchmarkKey,licenseMode:p.licenseMode,
+  groupFamilies:p.groupFamilies,groupTypes:p.groupTypes,filtersOpen:p.filtersOpen,profileToolsOpen:p.profileToolsOpen,benchmarkKey:p.benchmarkKey,licenseMode:p.licenseMode,
   excludePaid:p.excludePaid,knownLicensesOnly:p.knownLicensesOnly,selectedTypes:[...p.selectedTypes],selectedCapabilities:[...p.selectedCapabilities],
   weights:{quality:p.weights.quality,fit:p.weights.fit,interest:p.weights.interest,recency:p.weights.recency},speedMode:p.speedMode,variantChoices:Object.fromEntries(Object.entries(p.variantChoices)),selectedLanguages:[...new Set(p.selectedLanguages)],selectedModalities:[...new Set(p.selectedModalities)],modalityMatch:p.modalityMatch};
 }

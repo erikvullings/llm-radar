@@ -38,3 +38,11 @@ test('invalid imports and oversized or corrupt compressed data fail validation',
  const encoded=Buffer.from(bomb).toString('base64url');
  await assert.rejects(readPermalink('d1.'+encoded),/64 KiB/);
 });
+
+test('panel visibility defaults closed and persists through portable preferences',()=>{
+ assert.equal(defaults().filtersOpen,false);assert.equal(defaults().profileToolsOpen,false);
+ const settings={...defaults(),filtersOpen:true,profileToolsOpen:true};
+ assert.deepEqual(parsePreferenceFile(exportPreferences(settings)).preferences,settings);
+ const legacy={...defaults()};delete legacy.filtersOpen;delete legacy.profileToolsOpen;
+ assert.equal(validatePreferences(legacy).filtersOpen,false);
+});
