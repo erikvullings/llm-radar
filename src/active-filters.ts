@@ -21,3 +21,8 @@ export function activeFilters(p:Preferences):ActiveFilter[]{
   pills.push({id:'modalityMatch',label:p.modalityMatch==='text-only'?'Text-only embeddings':'All selected inputs',clear:()=>{p.modalityMatch='any';}});
  return pills;
 }
+
+export function clearAllFilters(p:Preferences){
+ for(const filter of activeFilters(p))filter.clear();
+ p.modalityMatch='any';
+}
