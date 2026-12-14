@@ -22,7 +22,7 @@ export function validatePreferences(input:unknown):Preferences{
  const p={...defaults(),...value,version:1} as Preferences;
  if(value.speedMode==='conservative'||value.speedMode==='optimistic')p.speedMode='estimates';
  if(typeof p.activeProfile!=='string'||p.activeProfile.length>200||typeof p.search!=='string'||p.search.length>2000||typeof p.benchmarkKey!=='string'||p.benchmarkKey.length>12000)return fail();
- if(![7,14,30,90,365,3650].includes(p.days)||!['score','new','likes','downloads','benchmark'].includes(p.sort)||!['all','permissive','commercial','noncommercial','paid'].includes(p.licenseMode)||!['estimates','measured-only'].includes(p.speedMode))return fail();
+ if(![0,7,14,30,90,365,3650].includes(p.days)||!['score','new','likes','downloads','benchmark'].includes(p.sort)||!['all','permissive','commercial','noncommercial','paid'].includes(p.licenseMode)||!['estimates','measured-only'].includes(p.speedMode))return fail();
  for(const field of ['fitOnly','groupFamilies','groupTypes','filtersOpen','profileToolsOpen','excludePaid','knownLicensesOnly'] as const)if(typeof p[field]!=='boolean')return fail();
  for(const [values,allowed] of [[p.selectedTypes,Object.keys(typeLabels)],[p.selectedCapabilities,Object.keys(capabilityLabels)]] as const){
   if(!Array.isArray(values)||values.length>allowed.length||values.some(v=>typeof v!=='string'||!allowed.includes(v))||new Set(values).size!==values.length)return fail();

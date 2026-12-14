@@ -28,6 +28,17 @@ DAYS = int(os.getenv('DISCOVERY_DAYS', '90'))
 _quota_lock = threading.Lock()
 _api_pause_until = 0.0
 
+def describe_error(error):
+    if isinstance(error, urllib.error.HTTPError):
+        reasons = {401: 'repository not publicly accessible', 403: 'access restricted', 404: 'repository unavailable or moved',
+                   408: 'request timed out', 429: 'public API rate limit'}
+        reason = reasons.get(error.code, 'temporary source server error' if error.code >= 500 else str(error.reason))
+        return f'HTTP {error.code}: {reason}'
+    if isinstance(error, (TimeoutError, urllib.error.URLError)):
+        return 'network error or timeout'
+    return type(error).__name__
+
+
 def fetch(url):
     global _api_pause_until
     headers = {'User-Agent':'llm-radar/0.2', 'Accept':'application/json'}
@@ -48,6 +59,8 @@ def fetch(url):
                             _api_pause_until = max(_api_pause_until, time.monotonic()+int(quota[2])+1)
                 return json.load(r)
         except urllib.error.HTTPError as error:
+            if 400 <= error.code < 500 and error.code not in (408, 429):
+                raise
             if error.code == 429 and url.startswith(API):
                 quota = re.search(r'r=(\d+);t=(\d+)', error.headers.get('RateLimit', ''))
                 delay = int(quota[2])+1 if quota else 60
@@ -350,6 +363,31 @@ def write_catalog(catalog):
     temp.replace(OUT)
 
 
+def collect_model(x):
+    notices = []
+    try:
+        detail = fetch(API+'/'+urllib.parse.quote(x['id'],safe='/')+'?blobs=true')
+        merged = {**x, **detail}
+    except Exception as e:
+        notices.append(f"Detail unavailable: {x['id']} ({describe_error(e)})")
+        merged = x
+    # The model-info API only returns a subset of config.json.
+    types = classify(merged)[0]
+    if 'llm' in types:
+        try:
+            config = fetch('https://huggingface.co/'+urllib.parse.quote(x['id'],safe='/')+'/resolve/'+str(merged.get('sha') or 'main')+'/config.json')
+            if isinstance(config, dict):
+                merged['_full_config'] = config
+        except Exception:
+            # Missing/gated configs do not invalidate otherwise useful public metadata.
+            pass
+    record = {**normalize(merged), **metadata(merged, read_model_card(merged))}
+    if x['id'] != record['id']:
+        record['aliases'] = [x['id']]
+    record['collection_warnings'] = notices
+    return record, notices
+
+
 def main():
     warnings=[]
     found={}
@@ -363,35 +401,13 @@ def main():
                         x['_discovered_tasks'] = sorted(set(previous.get('_discovered_tasks', [])) | {task})
                         found[x['id']] = x
                 successes+=1
-            except Exception as e: warnings.append(f'{task}/{sort}: {type(e).__name__}')
+            except Exception as e: warnings.append(f'{task}/{sort}: {describe_error(e)}')
     if not successes: raise RuntimeError('Discovery failed; preserving existing catalog')
     cutoff=NOW-dt.timedelta(days=DAYS)
     selected = select_models(found, cutoff, MAX_MODELS)
-    def collect(x):
-        notices = []
-        try:
-            detail = fetch(API+'/'+urllib.parse.quote(x['id'],safe='/')+'?blobs=true')
-            merged = {**x, **detail}
-        except Exception as e:
-            notices.append(f"Detail unavailable: {x['id']} ({type(e).__name__})")
-            merged = x
-        # The model-info API only returns a subset of config.json.
-        types = classify(merged)[0]
-        if 'llm' in types:
-            try:
-                config = fetch('https://huggingface.co/'+urllib.parse.quote(x['id'],safe='/')+'/resolve/'+str(merged.get('sha') or 'main')+'/config.json')
-                if isinstance(config, dict):
-                    merged['_full_config'] = config
-            except Exception:
-                # Missing/gated configs do not invalidate otherwise useful public metadata.
-                pass
-        record = {**normalize(merged), **metadata(merged, read_model_card(merged))}
-        if x['id'] != record['id']:
-            record['aliases'] = [x['id']]
-        return record, notices
     records = []
     with ThreadPoolExecutor(max_workers=4) as executor:
-        for index, (record, notices) in enumerate(executor.map(collect, selected), 1):
+        for index, (record, notices) in enumerate(executor.map(collect_model, selected), 1):
             records.append(record)
             warnings.extend(notices)
             if index % 100 == 0:
@@ -406,11 +422,11 @@ def main():
         parent = missing[0]
         attempted.add(parent)
         try:
-            record, notices = collect({'id': parent})
+            record, notices = collect_model({'id': parent})
             records.append(record)
             warnings.extend(notices)
         except Exception as e:
-            warnings.append(f'Parent unavailable: {parent} ({type(e).__name__})')
+            warnings.append(f'Parent unavailable: {parent} ({describe_error(e)})')
     records=annotate_licenses(group_models(records))
     by_id = {r['id']: r for r in records}
     # Quantization preserves architecture; this is config provenance, never speed inheritance.
@@ -429,7 +445,7 @@ def main():
             break
     records = inherit_quant_metadata(records)
     if not records: raise RuntimeError('Empty catalog; preserving previous data')
-    write_catalog({'schema_version':2,'generated_at':NOW.isoformat(),'models':records,'warnings':warnings[:30],'discovery':{'max_models':MAX_MODELS,'max_parents':MAX_PARENTS,'query_limit':QUERY_LIMIT,'window_days':DAYS,'candidate_count':len(found),'selected_count':len(selected)}})
+    write_catalog({'schema_version':2,'generated_at':NOW.isoformat(),'models':records,'warnings':warnings[:200],'warning_count':len(warnings),'discovery':{'max_models':MAX_MODELS,'max_parents':MAX_PARENTS,'query_limit':QUERY_LIMIT,'window_days':DAYS,'candidate_count':len(found),'selected_count':len(selected)}})
     print(f'Wrote {len(records)} models')
 
 if __name__=='__main__': main()

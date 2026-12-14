@@ -26,3 +26,4 @@ Additional requested features; independent planning tasks following the original
 - [x] 0008 [Explain models and filter languages/modalities](0008-model-overviews-languages-and-modalities.md)
 
 - [x] 0009 [Compact panels and speech-language filtering](0009-compact-panels-and-speech-language-filter.md)
+- [x] 0010 [Right filter drawer and active-filter pills](0010-right-filter-drawer-and-active-pills.md)
