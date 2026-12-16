@@ -29,3 +29,4 @@ Additional requested features; independent planning tasks following the original
 - [x] 0010 [Right filter drawer and active-filter pills](0010-right-filter-drawer-and-active-pills.md)
 - [x] 0011 [Clear all filters and outside dismissal](0011-clear-all-filters-and-outside-dismiss.md)
 - [x] 0012 [Toggle type pills and save models locally](0012-toggle-type-pills-and-save-models.md)
+- [x] 0013 [Optional saved-model permalinks](0013-optional-saved-model-permalinks.md)

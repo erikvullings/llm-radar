@@ -2,7 +2,7 @@ import {savedModelsKey,loadSavedModels,saveSavedModels,snapshotModel,mergeSavedM
 import {activeFilters,clearAllFilters} from './active-filters';
 import {languageLabel,visibleLanguages,modalityLabels,matchesMetadata,type ModelMetadata} from './model-metadata';
 import {speedKpi,bestMeasuredVariant,formatSpeed,type InferenceConfig,type SpeedMeasurement} from './speed';
-import {defaults,restorePreferences,savePreferences,exportPreferences,parsePreferenceFile,makePermalink,MAX_BACKUP_BYTES} from './preferences';
+import {defaults,loadPreferences,restorePreferences,savePreferences,exportPreferences,parsePreferenceFile,makePermalink,MAX_BACKUP_BYTES} from './preferences';
 import {licenseLabels,matchesLicense,type LicenseInfo,type EffectiveLicense} from './licenses';
 import {typeLabels,compactTypeLabels,familyTypes,capabilityLabels,typesFor,matchesAny,toggleValue} from './model-types';
 import {ownBenchmarks,benchmarkScore,comparableResult,benchmarkLabel,type Benchmark} from './benchmarks';
@@ -20,7 +20,7 @@ let profiles=load(),draft:Profile|null=null,selected:Model|null=null,catalog:Cat
 const preferenceStorage={getItem:(key:string)=>localStorage.getItem(key),setItem:(key:string,value:string)=>localStorage.setItem(key,value)};
 const savedState=loadSavedModels(preferenceStorage);
 let savedModels=savedState.models,savedNotice=savedState.message;
-let preferences=defaults(),preferenceNotice='',includeHardware=false,shareLink='',lastPreferenceAttempt='';
+let preferences=defaults(),preferenceNotice='',includeHardware=false,includeSavedInLink=false,shortlistLink='',shareLink='',lastPreferenceAttempt='';
 function reconcileProfile(){if(!profiles.some(p=>p.id===preferences.activeProfile))preferences.activeProfile=profiles[0]?.id??'';}
 function persistSettings(){
  const serialized=JSON.stringify(preferences);if(serialized===lastPreferenceAttempt)return;lastPreferenceAttempt=serialized;
@@ -44,15 +44,20 @@ function downloadPreferences(){
   preferenceNotice='Preferences and saved models downloaded'+(includeHardware?' including hardware profiles.':'; hardware details excluded.');
  }catch(error){preferenceNotice=String(error);}
 }
-async function sharePreferences(){
+async function sharePreferences(withSaved=includeSavedInLink,withHardware=includeHardware){
+ includeSavedInLink=withSaved;includeHardware=withHardware;
  try{
-  shareLink=await makePermalink(location.href,exportPreferences(preferences,includeHardware?profiles:undefined));
-  try{await navigator.clipboard.writeText(shareLink);preferenceNotice='Preference link copied.';}catch{preferenceNotice='Copy the preference link below.';}
- }catch(error){preferenceNotice=String(error);}m.redraw();
+  shareLink='';shortlistLink='';
+  shareLink=await makePermalink(location.href,exportPreferences(preferences,withHardware?profiles:undefined,withSaved?savedModels:undefined),withSaved);
+  if(withSaved)shortlistLink=shareLink;
+  try{await navigator.clipboard.writeText(shareLink);preferenceNotice=withSaved?'Link copied with '+savedModels.length+' saved models.':'Preference link copied.';}catch{preferenceNotice='Copy the link below.';}
+  if(withSaved)savedNotice=preferenceNotice+(withHardware?' Includes hardware profiles.':' Hardware details excluded.');
+ }catch(error){preferenceNotice=String(error);if(withSaved)savedNotice=String(error);}m.redraw();
 }
 function preferenceControls(){return m('section.preferences',[m('h4','Your preferences'),m('p.muted','Filters, ranking weights, grouping, and hardware selection are saved automatically in this browser.'),
- m('label',[m('input#include-hardware[type=checkbox]',{checked:includeHardware,onchange:(e:Event)=>{includeHardware=(e.target as HTMLInputElement).checked;shareLink='';}}),'Include hardware profiles in downloads and links']),
- m('small',includeHardware?'JSON includes saved models. Hardware profiles are included in downloads and links; saved models stay out of links.':'JSON downloads include preferences and saved models. Share links include preferences only. Hardware details are excluded.'),
+ m('label',[m('input#include-hardware[type=checkbox]',{checked:includeHardware,onchange:(e:Event)=>{includeHardware=(e.target as HTMLInputElement).checked;shareLink='';shortlistLink='';}}),'Include hardware profiles in downloads and links']),
+ m('label',[m('input#include-saved-link[type=checkbox]',{checked:includeSavedInLink,onchange:(e:Event)=>{includeSavedInLink=(e.target as HTMLInputElement).checked;shareLink='';shortlistLink='';}}),'Include saved models in compressed link']),
+ m('small','JSON downloads include saved models. Links '+(includeSavedInLink?'include '+savedModels.length+' saved models':'exclude saved models')+'; hardware details '+(includeHardware?'are included.':'are excluded.')),
  m('.actions',[btn('Download preferences',downloadPreferences),btn('Copy preference link',()=>{void sharePreferences();}),
  m('label.file-import',['Import preferences',m('input#import-preferences[type=file]',{accept:'.json,application/json',onchange:async(e:Event)=>{
   try{const file=(e.target as HTMLInputElement).files?.[0];if(!file)return;if(file.size>MAX_BACKUP_BYTES)throw Error('JSON backup exceeds the 2 MiB limit.');const parsed=parsePreferenceFile(await file.text());applyPreferenceFile(parsed);preferenceNotice='Preferences imported'+(parsed.savedModels===undefined?'':' and saved models merged')+(parsed.profiles?' with included hardware profiles.':'.');}catch(error){preferenceNotice=String(error);}m.redraw();
@@ -174,7 +179,7 @@ function modelTypePill(type:string,inFilters=false,count?:number){
   (compactTypeLabels[type]??type)+(count===undefined?'':' · '+count));
 }
 function persistSavedModels(next:SavedModel[]){
- savedModels=next;
+ savedModels=next;shareLink='';shortlistLink='';
  try{saveSavedModels(preferenceStorage,savedModels);savedNotice='';return true;}catch{savedNotice='Saved models cannot be stored in this browser. Download JSON before closing this session.';return false;}
 }
 function starButton(model:{id:string;name:string;types?:string[];overview?:{text:string}}){
@@ -188,6 +193,7 @@ function downloadText(filename:string,text:string,type:string){
  const url=URL.createObjectURL(new Blob([text],{type}));const anchor=document.createElement('a');anchor.href=url;anchor.download=filename;anchor.click();URL.revokeObjectURL(url);
 }
 function savedExports(){return m('.actions.saved-exports',[
+ m('button#share-shortlist',{type:'button',disabled:!savedModels.length,title:'Share saved models and preferences without hardware details',onclick:()=>{void sharePreferences(true,false);}},'Copy shortlist link'),
  m('label.file-import',['Import JSON',m('input#import-saved-models[type=file]',{accept:'.json,application/json',onchange:async(event:Event)=>{
   try{const file=(event.target as HTMLInputElement).files?.[0];if(!file)return;if(file.size>MAX_BACKUP_BYTES)throw Error('JSON backup exceeds the 2 MiB limit.');const parsed=parsePreferenceFile(await file.text());if(parsed.savedModels===undefined)throw Error('This JSON backup does not contain saved models.');if(persistSavedModels(mergeSavedModels(savedModels,parsed.savedModels)))savedNotice='Saved models imported.';}catch(error){savedNotice=String(error);}m.redraw();
  }})]),
@@ -203,7 +209,7 @@ function savedOverview(){
  const saved=[...savedModels].sort((a,b)=>Date.parse(b.savedAt)-Date.parse(a.savedAt)),currentModels=new Map((catalog?.models??[]).map(model=>[model.id,model]));
  return m('section#saved-models.results',{role:'region','aria-label':'Saved models'},[
  m('.results-toolbar',[m('h3',saved.length+' saved '+(saved.length===1?'model':'models')),savedExports()]),
- m('p.muted','All your saved models, independent of discovery filters. Stars stay in this browser; export JSON for backup or import on another device.'),
+ m('p.muted','All your saved models, independent of discovery filters. Export JSON or copy a shortlist link to share or restore them on another device.'),shortlistLink?m('textarea#shortlist-link',{readonly:true,value:shortlistLink,'aria-label':'Saved-model shortlist permalink'}):null,
  saved.length?m('.cards',saved.map(item=>{
   const currentModel=currentModels.get(item.id);
   return m('article.saved-card',{key:item.id,'data-saved-model':item.id},[
@@ -260,7 +266,8 @@ function familyCards(rows:Model[]){
 function resultsContent(rows:Model[]){return preferences.modelView==='saved'?savedOverview():m('section#discovery-results.results',{role:'region','aria-label':'Discover'},[m('.results-toolbar',[m('h3',loading?'Loading catalog…':rows.length+' matching models'),m('label.sort-control',['Sort',select(['score','new','likes','downloads','benchmark'],preferences.sort,v=>preferences.sort=v)])]),activeFilterPills(),m('p.warn',error),browseCards(rows),!loading&&!rows.length?m('p','No matching models. Try wider filters or refresh the catalog.'):null,catalogNotes()]);}
 const select=(values:string[],value:string,change:(s:string)=>void)=>m('select',{value,onchange:(e:Event)=>change(val(e))},values.map(v=>m('option',{value:v},v)));
 async function start(){
- try{const restored=await restorePreferences(preferenceStorage,location.href);preferences=restored.preferences;preferenceNotice=restored.message;if(restored.message.startsWith('Shared preferences applied')){const clean=new URL(location.href);clean.searchParams.delete('prefs');history.replaceState(null,'',clean.href);}if('profiles' in restored&&restored.profiles)applyPreferenceFile({version:1,preferences,profiles:restored.profiles});}catch{preferenceNotice='Browser storage is unavailable. Preferences apply only for this session.';}
+ const hasSharedLink=new URL(location.href).searchParams.has('prefs');
+ try{const restored=await restorePreferences(preferenceStorage,location.href);if('profiles' in restored||'savedModels' in restored)applyPreferenceFile({version:1,preferences:restored.preferences,profiles:restored.profiles,savedModels:restored.savedModels});else preferences=restored.preferences;preferenceNotice=restored.message;if(hasSharedLink&&restored.message&&!savedNotice)savedNotice=restored.message;if(restored.message.startsWith('Shared preferences applied')){const clean=new URL(location.href);clean.searchParams.delete('prefs');history.replaceState(null,'',clean.href);}}catch(error){preferences=loadPreferences(preferenceStorage).preferences;preferenceNotice='Unable to apply shared preferences: '+String(error);savedNotice=preferenceNotice;}
  reconcileProfile();
  window.addEventListener('storage',event=>{if(event.key===savedModelsKey){const restored=loadSavedModels(preferenceStorage);if(!restored.message)savedModels=restored.models;savedNotice=restored.message;m.redraw();}});
  document.addEventListener('pointerdown',event=>{if(preferences.filtersOpen&&event.target instanceof Element&&!event.target.closest('#filter-panel, #filter-toggle'))setFiltersOpen(false,false);},true);

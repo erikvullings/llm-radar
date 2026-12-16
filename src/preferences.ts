@@ -63,10 +63,10 @@ async function boundedBytes(stream:ReadableStream<Uint8Array>):Promise<Uint8Arra
  finally{await reader.cancel();reader.releaseLock();}
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return bytes;
 }
-export async function makePermalink(base:string,text:string):Promise<string>{
+export async function makePermalink(base:string,text:string,includeSavedModels=false):Promise<string>{
  const file=parsePreferenceFile(text);
- // Saved interests belong in explicit JSON backups, never preference permalinks.
- text=JSON.stringify({version:1,preferences:file.preferences,...(file.profiles?{profiles:file.profiles}:{})});
+ // Saved interests are included only after an explicit sharing choice.
+ text=JSON.stringify({version:1,preferences:file.preferences,...(file.profiles?{profiles:file.profiles}:{}),...(includeSavedModels&&file.savedModels!==undefined?{savedModels:file.savedModels}:{})});
  if(new TextEncoder().encode(text).length>MAX_JSON_BYTES)throw Error('Shared preferences exceed 64 KiB. Download JSON instead.');
  const bytes=await boundedBytes(new Blob([text]).stream().pipeThrough(new CompressionStream('deflate')));
  const encoded=btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
@@ -83,9 +83,9 @@ export async function readPermalink(value:string):Promise<PreferenceFile>{
   return parsePreferenceFile(new TextDecoder('utf-8',{fatal:true}).decode(expanded));
  }catch(error){throw Error('Unable to read shared preferences: '+(error instanceof Error?error.message:'invalid compressed data'));}
 }
-export async function restorePreferences(storage:Pick<Storage,'getItem'>,url:string){
+export async function restorePreferences(storage:Pick<Storage,'getItem'>,url:string):Promise<{preferences:Preferences;profiles?:Profile[];savedModels?:SavedModel[];message:string}>{
  const saved=loadPreferences(storage),encoded=new URL(url).searchParams.get('prefs');
  if(!encoded)return saved;
- try{const shared=await readPermalink(encoded);return {preferences:shared.preferences,profiles:shared.profiles,message:'Shared preferences applied'+(shared.profiles?' (includes hardware profiles).':'.')};}
+ try{const shared=await readPermalink(encoded);return {preferences:shared.preferences,profiles:shared.profiles,savedModels:shared.savedModels,message:'Shared preferences applied'+(shared.savedModels!==undefined?' and '+shared.savedModels.length+(shared.savedModels.length===1?' saved model merged':' saved models merged'):'')+(shared.profiles?' (includes hardware profiles).':'.')};}
  catch(error){return {...saved,message:error instanceof Error?error.message:'Invalid preference link.'};}
 }

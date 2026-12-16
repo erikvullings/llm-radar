@@ -50,3 +50,35 @@ test('larger saved-model JSON backups are supported while share expansion remain
  assert.ok(json.length>65536);assert.equal(parsePreferenceFile(json).savedModels.length,300);
  assert.throws(()=>parsePreferenceFile(' '.repeat(MAX_BACKUP_BYTES+1)),/2 MiB/);
 });
+
+test('explicit shortlist links round trip saved models and restore alongside preferences',async()=>{
+ const {restorePreferences}=await import('../src/preferences.ts');
+ const preferences={...defaults(),modelView:'saved'};
+ const link=await makePermalink('https://example.test/',exportPreferences(preferences,undefined,[saved()]),true);
+ const payload=await readPermalink(new URL(link).searchParams.get('prefs'));
+ assert.deepEqual(payload.savedModels,[saved()]);assert.equal(payload.profiles,undefined);
+ const restored=await restorePreferences({getItem:()=>null},link);
+ assert.deepEqual(restored.savedModels,[saved()]);assert.equal(restored.preferences.modelView,'saved');
+ assert.match(restored.message,/1 saved model merged/);
+ const merged=mergeSavedModels([snapshotModel({...model,id:'a/local'})],restored.savedModels);
+ assert.equal(merged.length,2);
+});
+test('oversized opted-in shortlists fall back to JSON; default links still exclude them',async()=>{
+ const entries=Array.from({length:300},(_,i)=>snapshotModel({...model,id:'a/model-'+i,overview:{text:'x'.repeat(160)}}));
+ const json=exportPreferences(defaults(),undefined,entries);
+ await assert.rejects(makePermalink('https://example.test/',json,true),/64 KiB.*JSON/);
+ const link=await makePermalink('https://example.test/',json);
+ assert.equal((await readPermalink(new URL(link).searchParams.get('prefs'))).savedModels,undefined);
+});
+test('invalid saved-model link data leaves saved preferences and existing local saves untouched',async()=>{
+ const {restorePreferences,preferenceKey}=await import('../src/preferences.ts');
+ const preferences={...defaults(),excludePaid:true};
+ const values=new Map([[preferenceKey,JSON.stringify(preferences)],[savedModelsKey,JSON.stringify({version:1,models:[saved()]})]]);
+ const raw=JSON.stringify({version:1,preferences:defaults(),savedModels:[{...saved(),url:'javascript:alert(1)'}]});
+ const bytes=await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer();
+ const link='https://example.test/?prefs=d1.'+Buffer.from(bytes).toString('base64url');
+ const restored=await restorePreferences({getItem:k=>values.get(k)??null},link);
+ assert.equal(restored.preferences.excludePaid,true);assert.equal(restored.savedModels,undefined);
+ assert.match(restored.message,/Invalid saved model/);
+ assert.deepEqual(loadSavedModels({getItem:k=>values.get(k)??null}).models,[saved()]);
+});
