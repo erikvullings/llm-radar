@@ -28,3 +28,4 @@ Additional requested features; independent planning tasks following the original
 - [x] 0009 [Compact panels and speech-language filtering](0009-compact-panels-and-speech-language-filter.md)
 - [x] 0010 [Right filter drawer and active-filter pills](0010-right-filter-drawer-and-active-pills.md)
 - [x] 0011 [Clear all filters and outside dismissal](0011-clear-all-filters-and-outside-dismiss.md)
+- [x] 0012 [Toggle type pills and save models locally](0012-toggle-type-pills-and-save-models.md)

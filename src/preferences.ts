@@ -1,16 +1,17 @@
+import {validateSavedModels,type SavedModel} from './saved-models.ts';
 import {valid,type Profile} from './profiles.ts';
 import {typeLabels,capabilityLabels} from './model-types.ts';
 export const preferenceKey='llm-radar.preferences.v1';
-export const MAX_JSON_BYTES=65536,MAX_LINK_LENGTH=8000;
+export const MAX_JSON_BYTES=65536,MAX_BACKUP_BYTES=2*1024*1024,MAX_LINK_LENGTH=8000;
 export interface Preferences {
- version:1;activeProfile:string;search:string;days:number;sort:string;fitOnly:boolean;
+ version:1;modelView:'discover'|'saved';activeProfile:string;search:string;days:number;sort:string;fitOnly:boolean;
  groupFamilies:boolean;groupTypes:boolean;filtersOpen:boolean;profileToolsOpen:boolean;benchmarkKey:string;licenseMode:string;
  excludePaid:boolean;knownLicensesOnly:boolean;selectedTypes:string[];selectedCapabilities:string[];
  weights:{quality:number;fit:number;interest:number;recency:number};
  speedMode:'estimates'|'measured-only';variantChoices:Record<string,string>;selectedLanguages:string[];selectedModalities:string[];modalityMatch:string;
 }
-export interface PreferenceFile {version:1;preferences:Preferences;profiles?:Profile[]}
-export const defaults=():Preferences=>({version:1,activeProfile:'',search:'',days:30,sort:'score',fitOnly:false,
+export interface PreferenceFile {version:1;preferences:Preferences;profiles?:Profile[];savedModels?:SavedModel[]}
+export const defaults=():Preferences=>({version:1,modelView:'discover',activeProfile:'',search:'',days:30,sort:'score',fitOnly:false,
  groupFamilies:true,groupTypes:false,filtersOpen:false,profileToolsOpen:false,benchmarkKey:'',licenseMode:'all',excludePaid:false,knownLicensesOnly:false,
  selectedTypes:[],selectedCapabilities:[],weights:{quality:40,fit:30,interest:15,recency:15},speedMode:'estimates',variantChoices:{},selectedLanguages:[],selectedModalities:[],modalityMatch:'any'});
 const fail=():never=>{throw Error('Invalid preferences or unsupported version.');};
@@ -22,6 +23,7 @@ export function validatePreferences(input:unknown):Preferences{
  const p={...defaults(),...value,version:1} as Preferences;
  if(value.speedMode==='conservative'||value.speedMode==='optimistic')p.speedMode='estimates';
  if(typeof p.activeProfile!=='string'||p.activeProfile.length>200||typeof p.search!=='string'||p.search.length>2000||typeof p.benchmarkKey!=='string'||p.benchmarkKey.length>12000)return fail();
+ if(!['discover','saved'].includes(p.modelView))return fail();
  if(![0,7,14,30,90,365,3650].includes(p.days)||!['score','new','likes','downloads','benchmark'].includes(p.sort)||!['all','permissive','commercial','noncommercial','paid'].includes(p.licenseMode)||!['estimates','measured-only'].includes(p.speedMode))return fail();
  for(const field of ['fitOnly','groupFamilies','groupTypes','filtersOpen','profileToolsOpen','excludePaid','knownLicensesOnly'] as const)if(typeof p[field]!=='boolean')return fail();
  for(const [values,allowed] of [[p.selectedTypes,Object.keys(typeLabels)],[p.selectedCapabilities,Object.keys(capabilityLabels)]] as const){
@@ -33,21 +35,22 @@ export function validatePreferences(input:unknown):Preferences{
  if(!Array.isArray(p.selectedLanguages)||p.selectedLanguages.length>128||p.selectedLanguages.some(v=>typeof v!=='string'||!/^([a-z]{2,3}(-[a-z0-9]{2,8})*|multilingual|unknown)$/.test(v)))return fail();
  if(!Array.isArray(p.selectedModalities)||p.selectedModalities.length>5||p.selectedModalities.some(v=>!['text','image','audio','video','unknown'].includes(v))||!['any','all','text-only'].includes(p.modalityMatch))return fail();
  // Reconstruct rather than retaining unrecognized or prototype-related fields.
- return {version:1,activeProfile:p.activeProfile,search:p.search,days:p.days,sort:p.sort,fitOnly:p.fitOnly,
+ return {version:1,modelView:p.modelView,activeProfile:p.activeProfile,search:p.search,days:p.days,sort:p.sort,fitOnly:p.fitOnly,
   groupFamilies:p.groupFamilies,groupTypes:p.groupTypes,filtersOpen:p.filtersOpen,profileToolsOpen:p.profileToolsOpen,benchmarkKey:p.benchmarkKey,licenseMode:p.licenseMode,
   excludePaid:p.excludePaid,knownLicensesOnly:p.knownLicensesOnly,selectedTypes:[...p.selectedTypes],selectedCapabilities:[...p.selectedCapabilities],
   weights:{quality:p.weights.quality,fit:p.weights.fit,interest:p.weights.interest,recency:p.weights.recency},speedMode:p.speedMode,variantChoices:Object.fromEntries(Object.entries(p.variantChoices)),selectedLanguages:[...new Set(p.selectedLanguages)],selectedModalities:[...new Set(p.selectedModalities)],modalityMatch:p.modalityMatch};
 }
 export function parsePreferenceFile(text:string):PreferenceFile{
- if(new TextEncoder().encode(text).length>MAX_JSON_BYTES)throw Error('Preferences exceed the 64 KiB limit.');
+ if(new TextEncoder().encode(text).length>MAX_BACKUP_BYTES)throw Error('JSON backup exceeds the 2 MiB limit.');
  const input=JSON.parse(text);
  if(input?.version!==1||!input.preferences)return fail();
  const preferences=validatePreferences(input.preferences);
  if(input.profiles!==undefined&&(!Array.isArray(input.profiles)||input.profiles.length>30||!input.profiles.every(valid)||new Set(input.profiles.map((p:Profile)=>p.id)).size!==input.profiles.length))throw Error('Invalid included hardware profiles.');
- return {version:1,preferences,...(input.profiles?{profiles:input.profiles}:{})};
+ const savedModels=input.savedModels===undefined?undefined:validateSavedModels(input.savedModels);
+ return {version:1,preferences,...(input.profiles?{profiles:input.profiles}:{}),...(savedModels===undefined?{}:{savedModels})};
 }
-export function exportPreferences(preferences:Preferences,profiles?:Profile[]):string{
- return JSON.stringify({version:1,preferences:{...validatePreferences(preferences),activeProfile:profiles?preferences.activeProfile:''},...(profiles?{profiles}:{})},null,2);
+export function exportPreferences(preferences:Preferences,profiles?:Profile[],savedModels?:SavedModel[]):string{
+ return JSON.stringify({version:1,preferences:{...validatePreferences(preferences),activeProfile:profiles?preferences.activeProfile:''},...(profiles?{profiles}:{}),...(savedModels===undefined?{}:{savedModels:validateSavedModels(savedModels)})},null,2);
 }
 export function loadPreferences(storage:Pick<Storage,'getItem'>):{preferences:Preferences;message:string}{
  try{const raw=storage.getItem(preferenceKey);return {preferences:raw?validatePreferences(JSON.parse(raw)):defaults(),message:''};}
@@ -61,7 +64,10 @@ async function boundedBytes(stream:ReadableStream<Uint8Array>):Promise<Uint8Arra
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return bytes;
 }
 export async function makePermalink(base:string,text:string):Promise<string>{
- parsePreferenceFile(text);
+ const file=parsePreferenceFile(text);
+ // Saved interests belong in explicit JSON backups, never preference permalinks.
+ text=JSON.stringify({version:1,preferences:file.preferences,...(file.profiles?{profiles:file.profiles}:{})});
+ if(new TextEncoder().encode(text).length>MAX_JSON_BYTES)throw Error('Shared preferences exceed 64 KiB. Download JSON instead.');
  const bytes=await boundedBytes(new Blob([text]).stream().pipeThrough(new CompressionStream('deflate')));
  const encoded=btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
  const url=new URL(base);url.searchParams.set('prefs','d1.'+encoded);
